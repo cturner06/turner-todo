@@ -19,6 +19,8 @@
     Desktop:        install icon in the address bar (steps shown in the sheet)
     Button shows "Installed" when running standalone. Install only works over https.
 
+  Budget row: calls bud_todo_summary() (owned by Budget) once per load; never reads bud_ tables.
+
   Build number: const BUILD below. Bump it on every change.
 -->
 <html lang="en">
@@ -258,7 +260,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 4;
+const BUILD = 5;
 function applyTheme(){ const t=localStorage.getItem('todo_theme')||'system'; const dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme=dark?'dark':'light'; document.querySelector('meta[name=theme-color]').content=dark?'#141817':'#FBF3EA'; }
 applyTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
 let installPrompt=null; window.addEventListener("beforeinstallprompt",e=>{ e.preventDefault(); installPrompt=e; });
@@ -272,7 +274,7 @@ const S = {
   user:null, view:'daily', date: today(), week:null, settings:null,
   lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
   top:[], events:{}, calendars:null, gconnected:false, links:[],
-  shopTab:null, mealView:'day', project:null, loadingEvents:false
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null
 };
 const SECTIONS = {priority:'Top Priority', schedule:'Schedule', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
 const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
@@ -304,7 +306,7 @@ function sinceLabel(created, sel){ const c=created.slice(0,10); if(c>=sel) retur
 
 /* ---------------- auth ---------------- */
 async function boot(){
-  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); return; }
+  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); return; }
   const {data:{session}}=await sb.auth.getSession();
   if(!session){ renderAuth(); return; }
   S.user=session.user;
@@ -347,6 +349,7 @@ async function loadAll(){
   S.mealView=S.settings.meal_view||'day';
   if(!S.shopTab){ const g=S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id); S.shopTab=g?.id||null; }
   await loadDay();
+  loadBudget();
   rpc('todo_google_connected').then(v=>{ S.gconnected=!!v; if(S.gconnected) loadEvents(S.date); else render(); }).catch(()=>{});
 }
 async function loadDay(){
@@ -514,6 +517,7 @@ function secTodo(){
     for(const it of doneToday) b.appendChild(itemRow(it));
     if(!open.length&&!later.length&&!doneToday.length) b.appendChild(h('<div class="empty">Nothing on the list.</div>'));
   }
+  const br=budgetRow(); if(br) b.appendChild(br);
   for(const p of S.projects){
     const c=S.pcounts.find(x=>x.project_id===p.id); const n=c?Number(c.open_count):0;
     const row=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a></div><span class="count">${n}</span></div>`);
@@ -551,6 +555,23 @@ function itemMenu(it){
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
+}
+
+/* ---- Budget row ---- */
+async function loadBudget(){
+  if(DEMO){ S.budget={payday:{count:6,amount:350.65,late_count:2,late_amount:120.40,through:S.date},month:{count:8,amount:849.46,late_count:2,late_amount:120.40,through:S.date}}; render(); return; }
+  if((S.settings.budget_window||'payday')==='off'){ S.budget=null; return; }
+  try{ S.budget=await rpc('bud_todo_summary'); }catch(e){ S.budget=null; /* no Budget access or function missing: row just doesn't show */ }
+  render();
+}
+function money(n){ return '$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function budgetRow(){
+  const w=S.settings.budget_window||'payday'; if(w==='off'||!S.budget) return null;
+  const b=S.budget[w]; if(!b) return null;
+  const late=Number(b.late_count)>0;
+  const row=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Budget</a> <span class="roll">· ${b.count} bill${b.count==1?'':'s'}${late?`, <span style="color:var(--urgent)">${b.late_count} late</span>`:''}</span></div><span class="count" style="background:var(--accent)">${money(b.amount)}</span></div>`);
+  row.querySelector('.count').title=`Through ${b.through}`;
+  return row;
 }
 
 /* ---- Shopping ---- */
@@ -855,6 +876,7 @@ async function renderSettings(main){
     <div class="row" id="calrow"><div class="t">New events go to</div><select id="defcal"><option>Loading…</option></select></div>
     <div class="row"><div class="t">Meal Plan opens on</div><span class="toggle"><button data-mv="day" class="${S.mealView==='day'?'on':''}">Today</button><button data-mv="week" class="${S.mealView==='week'?'on':''}">Week</button></span></div>
     <div class="row"><div class="t">Water goal (glasses)</div><select id="wgoal">${[4,5,6,7,8,9,10,12].map(n=>`<option ${n===(S.water?.goal||8)?'selected':''}>${n}</option>`).join('')}</select></div>
+    <div class="row"><div class="t">Budget line shows</div><span class="toggle">${[['payday','By payday'],['month','This month'],['off','Off']].map(([k,l])=>`<button data-bw="${k}" class="${(S.settings.budget_window||'payday')===k?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Theme</div><span class="toggle">${['light','dark','system'].map(t=>`<button data-th="${t}" class="${(localStorage.getItem('todo_theme')||'system')===t?'on':''}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Install on this device</div><button class="btn sm ${isInstalled()?'sec':''}" id="inst">${isInstalled()?'Installed':'Install'}</button></div>
     <div class="row"><div class="t">Reset section layout (phone)</div><button class="btn sm sec" id="lay">Reset</button></div>
@@ -863,6 +885,7 @@ async function renderSettings(main){
   sec.querySelector('#gbtn').onclick=async()=>{ if(!S.gconnected) googleConnect(); else { if(!confirm('Disconnect Google Calendar?')) return; try{ await fn('todo-google',{action:'disconnect'}); S.gconnected=false; S.calendars=null; S.events={}; render(); }catch(e){ fail(e); } } };
   sec.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{ S.mealView=b.dataset.mv; saveSettings({meal_view:S.mealView}); render(); });
   sec.querySelector('#wgoal').onchange=async e=>{ const goal=Number(e.target.value); S.water={...(S.water||{glasses:0}),goal}; if(DEMO) return; const {error}=await sb.from('todo_water').upsert({owner_id:S.user.id,date:S.date,glasses:S.water.glasses||0,goal}); if(error) fail(error); };
+  sec.querySelectorAll('[data-bw]').forEach(b=>b.onclick=async()=>{ await saveSettings({budget_window:b.dataset.bw}); await loadBudget(); render(); });
   sec.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{ localStorage.setItem('todo_theme',b.dataset.th); applyTheme(); render(); });
   sec.querySelector('#inst').onclick=installSheet;
   sec.querySelector('#lay').onclick=()=>{ saveSettings({section_layout:DEFAULT_LAYOUT}); toast('Layout reset'); };
