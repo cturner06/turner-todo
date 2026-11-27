@@ -1,4 +1,26 @@
 <!doctype html>
+<!--
+  Daily Planner (To-Do app) — todo.turnerjonesmgmt.com
+  Repo: github.com/cturner06/turner-todo (GitHub Pages, branch main)
+  Backend: Supabase turner-personal, todo_ tables; edge functions todo-google, todo-recipe
+
+  Files the app needs in the repo:
+    index.html            this file (single-page app)
+    manifest.webmanifest  PWA manifest — name, start_url, theme color, icon paths
+    sw.js                 minimal service worker (no offline cache); required for Chrome's install prompt
+    CNAME                 todo.turnerjonesmgmt.com
+    images/icon-192.png   home-screen icon (keep the filename if you swap it)
+    images/icon-512.png   larger icon, also used as maskable
+
+  Install (add to home screen):
+    Settings → "Install on this device"
+    Android/Chrome: native install prompt (beforeinstallprompt)
+    iPhone/Safari:  Share → Add to Home Screen (steps shown in the sheet)
+    Desktop:        install icon in the address bar (steps shown in the sheet)
+    Button shows "Installed" when running standalone. Install only works over https.
+
+  Build number: const BUILD below. Bump it on every change.
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -236,7 +258,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 3;
+const BUILD = 4;
 function applyTheme(){ const t=localStorage.getItem('todo_theme')||'system'; const dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme=dark?'dark':'light'; document.querySelector('meta[name=theme-color]').content=dark?'#141817':'#FBF3EA'; }
 applyTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
 let installPrompt=null; window.addEventListener("beforeinstallprompt",e=>{ e.preventDefault(); installPrompt=e; });
@@ -655,8 +677,9 @@ async function saveNote(body){ S.note={...(S.note||{owner_id:S.user.id,date:S.da
 
 /* ---- Schedule ---- */
 function linkFor(ev){ return S.links.find(l=>l.google_event_id===ev.id&&l.calendar_id===ev.calendar_id); }
+function hiddenCals(){ return Array.isArray(S.settings.hidden_calendars)?S.settings.hidden_calendars:[]; }
 function secSchedule(){
-  const evs=S.events[S.date]||[];
+  const evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
   const sub=S.gconnected?`<button class="act" data-addev>+ Add</button>`:`<button class="act" data-gc>Connect Google Calendar</button>`;
   const sec=h(`<section data-key="schedule" class="sched">${secHead('schedule',sub)}<div class="evlist"></div></section>`);
   const list=sec.querySelector('.evlist');
@@ -855,6 +878,16 @@ async function renderSettings(main){
     if(S.gconnected){ await loadCalendars(); const sel=sec.querySelector('#defcal'); const cals=(S.calendars||[]).filter(c=>c.writable); sel.innerHTML=cals.map(c=>`<option value="${esc(c.id)}" ${c.id===(S.settings.default_calendar_id||cals.find(x=>x.primary)?.id)?'selected':''}>${esc(c.name)}</option>`).join(''); sel.onchange=()=>saveSettings({default_calendar_id:sel.value}); }
     else sec.querySelector('#calrow').remove();
   } else sec.querySelector('#defcal').innerHTML='<option>Family</option><option>Personal</option>';
+  if(S.gconnected&&S.calendars){
+    const cs=h(`<section><h2><span class="lbl">Calendars shown in Schedule</span></h2><div class="body"></div></section>`); const cb=cs.querySelector('.body');
+    for(const c of S.calendars){
+      const on=!hiddenCals().includes(c.id);
+      const r=h(`<div class="row"><span class="dot" style="width:10px;height:10px;border-radius:50%;background:${esc(c.color||'#888')};flex:none"></span><div class="t">${esc(c.name)}</div><button class="sw ${on?'on':''}"></button></div>`);
+      r.querySelector('.sw').onclick=async()=>{ let hc=hiddenCals().slice(); if(hc.includes(c.id)) hc=hc.filter(x=>x!==c.id); else hc.push(c.id); await saveSettings({hidden_calendars:hc}); render(); };
+      cb.appendChild(r);
+    }
+    main.appendChild(cs);
+  }
 }
 
 /* ---------------- install ---------------- */
