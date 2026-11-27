@@ -1,6 +1,6 @@
 {
  "name": "Daily Planner",
- "short_name": "Planner",
+ "short_name": "Daily Planner",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
