@@ -1,0 +1,82 @@
+<!doctype html>
+<!--
+  Privacy policy for Turner To-Do (Daily Planner) — todo.turnerjonesmgmt.com/privacy.html
+  Repo: github.com/cturner06/turner-todo — upload to the repo root, next to index.html.
+  Linked from the Google Cloud "Turner-Personal" project → Google Auth Platform → Branding.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turner To-Do — Privacy Policy</title>
+<meta name="theme-color" content="#FBF3EA">
+<link rel="icon" href="images/icon-192.png">
+<style>
+:root{--ink:#1F2422;--mute:#6C7472;--line:#D9DFDC;--beige:#FBF3EA;--accent:#1F6F5C;--card:#fff}
+@media (prefers-color-scheme:dark){:root{--ink:#E8ECEA;--mute:#9AA5A1;--line:#2E3634;--beige:#121615;--accent:#5FBF9F;--card:#1C2220}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--beige);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 20px 56px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
+h1{font-size:26px;line-height:1.25;margin:0 0 4px}
+h2{font-size:18px;margin:28px 0 6px}
+p,ul{margin:8px 0}
+ul{padding-left:22px}
+.meta{color:var(--mute);font-size:14px;margin:0 0 16px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+<h1>Turner To-Do — Privacy Policy</h1>
+<p class="meta">Effective November 27, 2026 · Applies to the Daily Planner app at todo.turnerjonesmgmt.com</p>
+
+<p>Turner To-Do is a private daily planner run by Chris Turner for his own household. It is not a public service. You can only sign in if Chris has given you an account.</p>
+
+<h2>What the app stores</h2>
+<ul>
+  <li><strong>Your sign-in:</strong> the email address and password for your account. Passwords are handled by the sign-in service and are not readable by the app.</li>
+  <li><strong>What you type in:</strong> to-do items, shopping lists, meal plans, projects, notes, and water tracking.</li>
+  <li><strong>Your settings:</strong> theme, section layout, which calendars are shown, and similar choices.</li>
+</ul>
+<p>This data is stored in the app's database, hosted by Supabase.</p>
+
+<h2>Google Calendar</h2>
+<p>If you choose to connect Google Calendar, the app asks Google for permission to see and edit your calendars. It uses that permission only to:</p>
+<ul>
+  <li>show your calendar list and the events for the day you are viewing,</li>
+  <li>add an event to a calendar when you create one in the app, and</li>
+  <li>delete an event when you delete it in the app.</li>
+</ul>
+<p>The app keeps the access key Google issues so you stay connected, and it keeps a small record linking events you created to the project they belong to. Your calendar events themselves are read from Google when needed and stay in Google.</p>
+<p>The app's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Google data is not used for advertising, is not sold, and is not used to train AI models.</p>
+
+<h2>Recipe lookup</h2>
+<p>When you ask for a recipe, the name of the meal is sent to Anthropic's Claude service to get the recipe back. Nothing from your Google Calendar is sent.</p>
+
+<h2>Who can see your data</h2>
+<ul>
+  <li>You, and anyone you choose to share a list or project with inside the app.</li>
+  <li>Chris Turner, as the person who runs the app and its database.</li>
+  <li>The services that run the app: Supabase (database and sign-in), GitHub Pages (hosts the page), Google (calendar, only if you connect it), and Anthropic (recipe lookups).</li>
+</ul>
+<p>Your data is not sold, not shared with advertisers, and not used for tracking. The app has no ads and no analytics.</p>
+
+<h2>Removing your data</h2>
+<ul>
+  <li><strong>Google Calendar:</strong> go to Settings in the app and choose Disconnect. You can also remove the app's access any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+  <li><strong>Everything else:</strong> delete items in the app, or ask Chris to remove your account and its data.</li>
+</ul>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version will be posted on this page with a new effective date.</p>
+
+<h2>Contact</h2>
+<p>Questions go to Chris Turner, the app's owner and administrator.</p>
+
+<p class="meta" style="margin-top:28px"><a href="/">Back to Turner To-Do</a></p>
+</div>
+</main>
+</body>
+</html>
