@@ -40,14 +40,40 @@
 /* ====== build 1 ====== */
 :root{--ink:#1F2422;--mute:#6C7472;--rule:#2A2F2D;--line:#D9DFDC;--sage:#C9D6CB;--beige:#FBF3EA;--peach:#F0E2D4;--blue:#E3EAEC;
   --urgent:#C8372D;--prio:#9A6300;--proj:#3A5BA0;--accent:#1F6F5C;--paper:#F3F5F4;--card:#fff;--desk:#fff;--input:#fff;
-  --urg-bg:#FBE5E3;--pri-bg:#FFF1D6;--src-bg:#EEF1F0;--proj-bg:#E6ECF8;--box:#9AA5A1;--water:#8FC7F2;--chev:#8A9490;--grip:#B8C2BE;--on:#1F2422;--onfg:#fff}
+  --urg-bg:#FBE5E3;--pri-bg:#FFF1D6;--src-bg:#EEF1F0;--proj-bg:#E6ECF8;--box:#9AA5A1;--water:#8FC7F2;--chev:#8A9490;--grip:#B8C2BE;--on:#1F2422;--onfg:#fff;
+  --glass:rgba(255,255,255,.55);--glass-b:rgba(255,255,255,.75);--glass-sh:0 10px 30px rgba(31,36,34,.10), inset 0 1px 0 rgba(255,255,255,.7);--blob1:#BFD9C6;--blob2:#F3D9BF;--blob3:#BFD4E2;--rule-soft:rgba(31,36,34,.18)}
+html{--rowh:42px}
+html[data-density=compact]{--rowh:36px}
 html[data-theme=dark]{--ink:#E8ECEA;--mute:#9AA5A1;--rule:#4A5350;--line:#2E3634;--sage:#3F5A48;--beige:#2A2420;--peach:#3A2F27;--blue:#22302F;
   --urgent:#F0706A;--prio:#E6B35C;--proj:#8FA8E0;--accent:#5FBF9F;--paper:#121615;--card:#1C2220;--desk:#141817;--input:#232A28;
-  --urg-bg:#4A2320;--pri-bg:#453418;--src-bg:#2A3230;--proj-bg:#26324A;--box:#6B7572;--water:#3F7FB5;--chev:#9AA5A1;--grip:#5C6663;--on:#E8ECEA;--onfg:#141817}
+  --urg-bg:#4A2320;--pri-bg:#453418;--src-bg:#2A3230;--proj-bg:#26324A;--box:#6B7572;--water:#3F7FB5;--chev:#9AA5A1;--grip:#5C6663;--on:#E8ECEA;--onfg:#141817;
+  --glass:rgba(28,34,32,.55);--glass-b:rgba(255,255,255,.10);--glass-sh:0 10px 30px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06);--blob1:#1E4A38;--blob2:#4A3426;--blob3:#223A4C;--rule-soft:rgba(232,236,234,.18)}
 html[data-theme=dark] .sheet,html[data-theme=dark] .auth{background:var(--card)}
 html[data-theme=dark] .toast{background:#E8ECEA;color:#141817}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;color-scheme:light}
+body{position:relative;min-height:100vh}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:
+  radial-gradient(70vw 60vh at 5% 5%,var(--blob1),transparent 65%),
+  radial-gradient(60vw 50vh at 95% 15%,var(--blob2),transparent 65%),
+  radial-gradient(80vw 60vh at 50% 105%,var(--blob3),transparent 65%),var(--paper)}
+section{background:var(--glass);border:1px solid var(--glass-b);border-radius:16px;box-shadow:var(--glass-sh);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
+.addsec{background:var(--glass);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+/* appearance controls */
+html[data-style=flat] section{background:var(--card);border:1px solid var(--line);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-style=paper] section{background:transparent;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0}
+html[data-wash=none] body::before{background:var(--paper)}
+html[data-wash=sunset]{--blob1:#F6C9B0;--blob2:#F3D9A8;--blob3:#E6BFCB}
+html[data-wash=ocean]{--blob1:#BCD8E8;--blob2:#C6E3DD;--blob3:#C9CFE8}
+html[data-wash=mono]{--blob1:#DADEDC;--blob2:#E6E6E6;--blob3:#D0D4D2}
+html[data-theme=dark][data-wash=sunset]{--blob1:#4A2E20;--blob2:#4A3E1E;--blob3:#3E2432}
+html[data-theme=dark][data-wash=ocean]{--blob1:#1E3A4C;--blob2:#1E4038;--blob3:#262C4A}
+html[data-theme=dark][data-wash=mono]{--blob1:#262A28;--blob2:#2C2C2C;--blob3:#222624}
+html[data-font=serif] .title,html[data-font=serif] .auth h1{font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:1px}
+html[data-font=clean] .title,html[data-font=clean] .auth h1{font-family:Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-1px}
+.swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;flex:none;cursor:pointer}
+.swatch.on{border-color:var(--ink)}
+.swatches{display:flex;gap:8px;align-items:center}
 html[data-theme=dark]{color-scheme:dark}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0}
@@ -82,7 +108,7 @@ header{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
 .days .arrow{flex:0 0 32px;font-size:16px}
 
 /* sections (mobile card style) */
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:12px;overflow:hidden}
+section{margin-bottom:12px;overflow:hidden}
 section.drag{box-shadow:0 8px 20px rgba(0,0,0,.18);border-color:#9AA5A1;position:relative;z-index:5}
 section h2{font:600 15px/1 Inter,sans-serif;margin:0;padding:11px 10px 11px 8px;display:flex;align-items:center;gap:8px;user-select:none}
 .grip{width:12px;height:14px;background:radial-gradient(circle,var(--grip) 1.4px,transparent 1.6px) 0 0/6px 5px;flex:none;cursor:grab;touch-action:none;padding:6px 4px;box-sizing:content-box}
@@ -97,7 +123,7 @@ section.closed>*:not(h2){display:none}
 .addsec b{color:var(--accent);font-weight:600}
 .addsec button{border:1px solid var(--line);border-radius:14px;padding:3px 11px;background:var(--card)}
 
-.row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px;min-height:42px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px;min-height:var(--rowh)}
 .row .t{flex:1;min-width:0;overflow-wrap:anywhere}
 .row.done .t{color:var(--mute);text-decoration:line-through}
 .box{width:20px;height:20px;border:1.5px solid var(--box);border-radius:5px;flex:none;position:relative;background:var(--input)}
@@ -178,7 +204,7 @@ section.closed>*:not(h2){display:none}
 
 /* ====== desktop: planner layout ====== */
 @media (min-width:900px){
-  html,body{background:var(--desk)}
+  html,body{background:var(--paper)}
   .page{padding:36px 48px 60px}
   header{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:center;margin-bottom:28px}
   .hdr-top{display:contents}
@@ -191,33 +217,45 @@ section.closed>*:not(h2){display:none}
   .days{justify-content:flex-end}
   .days button{flex:0 0 48px;font-size:20px;padding:5px 0;border:0;background:transparent}
   .days button.on{background:var(--on);color:var(--onfg)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:start}
-  .col{display:flex;flex-direction:column;gap:30px}
-  section{background:transparent;border:0;border-radius:0;margin:0;overflow:visible}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:stretch}
+  .col{display:flex;flex-direction:column;gap:24px;min-height:0}
+  .col section[data-key=todo]{flex:0 0 auto;display:flex;flex-direction:column}
+  .col section[data-key=todo] .body{overflow:hidden}
+  .prio-grid .row .t,.shop .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  .row.blank input{flex:1;border:0;background:transparent;outline:none;font:inherit;padding:0;color:var(--ink);min-width:0}
+  .row.blank input::placeholder{color:#A0A8A5}
+  .row.blank .box{visibility:hidden}
+  section{margin:0;overflow:visible;padding:18px 22px 20px}
   section.closed>*:not(h2){display:block}
   section h2{font:400 17px/1 Inter,sans-serif;letter-spacing:1px;text-transform:uppercase;padding:0 0 12px;}
   .grip,.chev,.x{display:none}
   .addsec{display:none}
-  .row{padding:9px 2px 9px 0;border-top:0;border-bottom:1px solid var(--rule);font-size:16px}
+  .row{height:var(--rowh);padding:0 2px 0 0;border-top:0;border-bottom:1px solid var(--rule-soft);font-size:16px;box-sizing:border-box}
   .box{background:var(--sage);border:0;border-radius:3px;width:22px;height:22px}
   .row.done .box{background:var(--sage)}
   .row.done .box:after{border-color:var(--ink);left:7px;top:3px;width:6px;height:11px}
-  .addrow{padding:8px 0;border-top:0}
+  .addrow{display:none}
   .empty,.donegrp{border-top:0;padding-left:0}
-  .prio{margin-bottom:30px}
-  .prio-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:44px}
+  .empty.line{height:var(--rowh);line-height:var(--rowh);padding:0;border-bottom:1px solid var(--rule-soft)}
+  .prio{margin-bottom:24px}
+  .prio-grid{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:var(--rowh);column-gap:44px}
+  .row.morerow{justify-content:flex-end}
+  .row.morerow button{color:var(--accent);font-weight:600;font-size:14px}
+  .sheet .row{height:auto;min-height:var(--rowh)}
   .prio-grid .row{padding-left:0}
   .sched .evlist{display:none}
   .sched table{display:table;width:100%;border-collapse:collapse;font-size:15px}
   .sched th{background:var(--peach);font-weight:400;text-align:left;padding:7px 14px}
+  .sched th:first-child{border-radius:8px 0 0 8px}.sched th:last-child{border-radius:0 8px 8px 0}
   .sched th:first-child{width:100px}
-  .sched td{border-bottom:1px solid var(--rule);padding:6px 14px;height:40px;vertical-align:middle}
-  .sched td:first-child{border-right:1px solid var(--rule);color:var(--mute);width:100px;white-space:nowrap}
+  .sched td{border-bottom:1px solid var(--rule-soft);padding:6px 14px;height:40px;vertical-align:middle}
+  .sched td:first-child{border-right:1px solid var(--rule-soft);color:var(--mute);width:100px;white-space:nowrap}
   .sched td .evi{display:flex;align-items:center;gap:8px;padding:2px 0;cursor:pointer}
   .sched td .dot{width:8px;height:8px;border-radius:50%;flex:none}
   .sched td small{color:var(--mute);font-size:12px}
   .sched td .tag{margin-left:auto}
-  .mealbox{background:var(--beige);border-radius:8px;padding:12px 20px}
+  .mealbox{background:var(--beige);border-radius:12px;padding:12px 20px}
   .meal{border-top:0;grid-template-columns:96px 1fr;padding:9px 0}
   .meal .slot{color:var(--ink);font-size:15px}
   .meal input{background:transparent}
@@ -226,16 +264,17 @@ section.closed>*:not(h2){display:none}
   .water .drop{width:14px;height:20px;border:1.5px solid var(--ink);border-radius:50% 50% 50% 50%/60% 60% 40% 40%;background:var(--input)}
   .water .drop.f{background:var(--water)}
   .water .glass{display:none}
-  .notes textarea{border-top:0;border-radius:8px;min-height:140px}
+  .notes textarea{border-top:0;border-radius:12px;min-height:140px;flex:1}
+  .col section.notes{flex:1;display:flex;flex-direction:column}
   .tabs{padding:0 0 8px}
-  .shop{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}
-  .shop .row{font-size:15px;padding:8px 0}
+  .shop{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;grid-auto-rows:var(--rowh)}
+  .shop .row{font-size:15px;padding:0;height:var(--rowh)}
   .shop .box{width:9px;height:9px;border-radius:50%}
   .shop .row.done .box{background:var(--ink)}
   .shop .row.done .box:after{display:none}
   .overlay{align-items:center}
   .sheet{border-radius:14px}
-  .pcard{border-top:0;border-bottom:1px solid var(--rule);padding-left:0}
+  .pcard{border-top:0;border-bottom:1px solid var(--rule-soft);padding-left:0}
 }
 @media (max-width:899px){
   .water .drop{display:none}
@@ -260,8 +299,17 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 5;
-function applyTheme(){ const t=localStorage.getItem('todo_theme')||'system'; const dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme=dark?'dark':'light'; document.querySelector('meta[name=theme-color]').content=dark?'#141817':'#FBF3EA'; }
+const BUILD = 10;
+const ACCENTS={green:'#1F6F5C',blue:'#3A5BA0',rust:'#B5651D',plum:'#7A3E6E',slate:'#4A5A6A',teal:'#1F7A8C'};
+const ACCENTS_DARK={green:'#5FBF9F',blue:'#8FA8E0',rust:'#E6A06A',plum:'#D08AC0',slate:'#9FB0C0',teal:'#6CC6D8'};
+function appearance(){ let a={}; try{ a=JSON.parse(localStorage.getItem('todo_appearance')||'{}'); }catch{} return Object.assign({style:'glass',wash:'sage',accent:'green',font:'script',density:'comfy'},a); }
+function applyAppearance(a){
+  a=Object.assign(appearance(),a||{}); try{ localStorage.setItem('todo_appearance',JSON.stringify(a)); }catch{}
+  const d=document.documentElement; d.dataset.style=a.style; d.dataset.wash=a.wash; d.dataset.font=a.font; d.dataset.density=a.density; d.dataset.accent=a.accent;
+  const dark=d.dataset.theme==='dark'; d.style.setProperty('--accent',(dark?ACCENTS_DARK:ACCENTS)[a.accent]||ACCENTS.green);
+}
+function rowH(){ return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rowh'))||42; }
+function applyTheme(){ const t=localStorage.getItem('todo_theme')||'system'; const dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme=dark?'dark':'light'; document.querySelector('meta[name=theme-color]').content=dark?'#141817':'#FBF3EA'; applyAppearance(); }
 applyTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
 let installPrompt=null; window.addEventListener("beforeinstallprompt",e=>{ e.preventDefault(); installPrompt=e; });
 if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
@@ -347,6 +395,7 @@ async function loadAll(){
   for(const r of [settings,lists,projects,pcounts]) if(r.error) throw r.error;
   S.settings=settings.data||{}; S.lists=lists.data; S.projects=projects.data; S.pcounts=pcounts.data;
   S.mealView=S.settings.meal_view||'day';
+  if(S.settings.appearance&&Object.keys(S.settings.appearance).length) applyAppearance(S.settings.appearance);
   if(!S.shopTab){ const g=S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id); S.shopTab=g?.id||null; }
   await loadDay();
   loadBudget();
@@ -441,6 +490,13 @@ function renderDaily(main){
     const grid=h('<div class="grid"></div>'); const c1=h('<div class="col"></div>'), c2=h('<div class="col"></div>');
     c1.append(secTodo(),secMeals(),secShopping()); c2.append(secSchedule(),secNotes());
     grid.append(c1,c2); main.appendChild(grid);
+    requestAnimationFrame(()=>{
+      const t=c1.querySelector('section[data-key=todo]'); const body=t.querySelector('.body');
+      c1.style.height='0px'; const H=c2.getBoundingClientRect().height; c1.style.height='';
+      body.style.height='0px'; const others=c1.scrollHeight; let avail=H-others; if(avail<252) avail=252;
+      const RH=rowH(); body.style.height=(Math.floor(avail/RH)*RH)+'px';
+      if(t._fill) t._fill();
+    });
   }
 }
 function setLayout(key,patch){ const L=layout().map(s=>s.key===key?{...s,...patch}:s); saveSettings({section_layout:L}); render(); }
@@ -469,7 +525,7 @@ function topRows(){
   const limit=addDays(S.date,30);
   let rows=S.top.filter(r=>!r.due_date||r.due_date<=limit||r.urgent||r.priority);
   rows.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9')));
-  return rows.slice(0,8);
+  return rows;
 }
 function tagsFor(r){
   let s=''; if(r.urgent) s+=`<span class="tag urg">Urgent</span>`; else if(r.priority) s+=`<span class="tag pri">Priority</span>`;
@@ -481,15 +537,41 @@ function tagsFor(r){
 }
 function secPriority(){
   const sec=h(`<section data-key="priority">${secHead('priority')}<div class="prio-grid"></div></section>`);
-  const g=sec.querySelector('.prio-grid'); const rows=topRows();
-  if(!rows.length) g.appendChild(h('<div class="empty">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>'));
-  for(const r of rows){
-    const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.title)}</div>${tagsFor(r)}</div>`);
-    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true});
-    else row.querySelector('.box').style.visibility='hidden';
-    g.appendChild(row);
-  }
+  const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
+  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.title)}</div>${tagsFor(r)}</div>`);
+    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden'; return row; };
+  if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
+  const shown=all.length>cap?all.slice(0,cap-1):all;
+  for(const r of shown) g.appendChild(prow(r));
+  if(all.length>cap) g.appendChild(moreRow(all.length-shown.length,'Top Priority',()=>all.map(prow)));
   return sec;
+}
+
+/* ---- "More" row + pop-out list (desktop) ---- */
+function moreRow(n, title, buildRows){
+  const row=h(`<div class="row morerow"><button>More (${n}) ›</button></div>`);
+  row.querySelector('button').onclick=()=>{
+    const sh=sheet(`<h3>${esc(title)}</h3><div class="morelist"></div><div class="actions"><button class="btn sec" data-close>Close</button></div>`);
+    const ml=sh.querySelector('.morelist'); for(const r of buildRows()) ml.appendChild(r);
+    ml.addEventListener('click',e=>{ if(e.target.closest('.box')) setTimeout(closeSheet,80); });
+  };
+  return row;
+}
+
+/* ---- blank ruled lines (desktop): type on the line to add ---- */
+function blankRow(list_id, placeholder){
+  const row=h(`<div class="row blank"><div class="box"></div><input placeholder="${esc(placeholder||'')}"></div>`);
+  const inp=row.querySelector('input'); let busy=false;
+  const commit=async()=>{ const v=inp.value.trim(); if(!v||busy||!list_id) return; busy=true; inp.value=''; await addItem(list_id,v); };
+  inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); commit(); } };
+  inp.onblur=commit;
+  return row;
+}
+function fillBlanks(body, list_id, placeholder, rowH, min){
+  // after mount: add empty ruled lines until the body is full (desktop only)
+  const used=[...body.children].reduce((a,c)=>a+c.getBoundingClientRect().height,0);
+  let n=Math.floor((body.clientHeight-used)/rowH); if(!isFinite(n)) n=0; n=Math.max(min||0,n);
+  for(let i=0;i<n;i++) body.appendChild(blankRow(list_id, i===0?placeholder:''));
 }
 
 /* ---- To Do ---- */
@@ -524,11 +606,22 @@ function secTodo(){
     row.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); };
     b.appendChild(row);
   }
-  const add=h(`<div class="addrow"><input placeholder="Add a task…"><button>Add</button></div>`);
-  const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v||!list) return; add.querySelector('input').value=''; await addItem(list.id,v); };
-  add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
-  b.appendChild(add);
-  sec.querySelector('[data-add]').onclick=()=>add.querySelector('input').focus();
+  if(isMobile()){
+    const add=h(`<div class="addrow"><input placeholder="Add a task…"><button>Add</button></div>`);
+    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v||!list) return; add.querySelector('input').value=''; await addItem(list.id,v); };
+    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
+    b.appendChild(add);
+    sec.querySelector('[data-add]').onclick=()=>add.querySelector('input').focus();
+  } else {
+    sec.querySelector('.empty')?.remove();
+    sec._fill=()=>{
+      const cap=Math.max(1,Math.floor(b.clientHeight/rowH())); const rows=[...b.children];
+      if(rows.length>cap){ const keep=cap-1; const hidden=rows.length-keep; rows.slice(keep).forEach(r=>r.remove());
+        const rebuild=()=>{ const t=secTodo(); return [...t.querySelector('.body').children].filter(r=>!r.classList.contains('blank')&&!r.classList.contains('morerow')); };
+        b.appendChild(moreRow(hidden,'To Do List',rebuild)); return; }
+      fillBlanks(b, list?.id, 'Add a task…', rowH(), 1); };
+    sec.querySelector('[data-add]').onclick=()=>sec.querySelector('.row.blank input')?.focus();
+  }
   return sec;
 }
 async function addItem(list_id,title,extra={}){
@@ -589,11 +682,17 @@ function secShopping(){
     open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority));
     for(const it of open) body.appendChild(itemRow(it));
     for(const it of done.slice(0,10)) body.appendChild(itemRow(it));
-    if(!mine.length) body.appendChild(h('<div class="empty">Empty list.</div>'));
-    const add=h(`<div class="addrow"><input placeholder="Add to ${esc(cur.name)}…"><button>Add</button></div>`);
-    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(cur.id,v); };
-    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
-    sec.appendChild(add);
+    if(isMobile()){
+      if(!mine.length) body.appendChild(h('<div class="empty">Empty list.</div>'));
+      const add=h(`<div class="addrow"><input placeholder="Add to ${esc(cur.name)}…"><button>Add</button></div>`);
+      const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(cur.id,v); };
+      add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
+      sec.appendChild(add);
+    } else {
+      const rows=[...body.children];
+      if(rows.length>14){ rows.slice(13).forEach(r=>r.remove()); body.appendChild(moreRow(rows.length-13,cur.name,()=>{ const all=[...open,...done]; return all.map(it=>itemRow(it)); })); }
+      else { const shown=body.children.length; for(let i=shown;i<14;i++) body.appendChild(blankRow(cur.id, i===shown?`Add to ${cur.name}…`:'')); }
+    }
   } else body.appendChild(h('<div class="empty">No lists yet.</div>'));
   sec.querySelector('[data-new]').onclick=()=>newList('shopping',null);
   return sec;
@@ -877,6 +976,11 @@ async function renderSettings(main){
     <div class="row"><div class="t">Meal Plan opens on</div><span class="toggle"><button data-mv="day" class="${S.mealView==='day'?'on':''}">Today</button><button data-mv="week" class="${S.mealView==='week'?'on':''}">Week</button></span></div>
     <div class="row"><div class="t">Water goal (glasses)</div><select id="wgoal">${[4,5,6,7,8,9,10,12].map(n=>`<option ${n===(S.water?.goal||8)?'selected':''}>${n}</option>`).join('')}</select></div>
     <div class="row"><div class="t">Budget line shows</div><span class="toggle">${[['payday','By payday'],['month','This month'],['off','Off']].map(([k,l])=>`<button data-bw="${k}" class="${(S.settings.budget_window||'payday')===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Style</div><span class="toggle">${[['glass','Glass'],['flat','Flat'],['paper','Paper']].map(([k,l])=>`<button data-ap="style" data-v="${k}" class="${appearance().style===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Background</div><span class="toggle">${[['sage','Sage'],['sunset','Sunset'],['ocean','Ocean'],['mono','Mono'],['none','None']].map(([k,l])=>`<button data-ap="wash" data-v="${k}" class="${appearance().wash===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Accent</div><span class="swatches">${Object.keys(ACCENTS).map(k=>`<button class="swatch ${appearance().accent===k?'on':''}" data-ap="accent" data-v="${k}" title="${k}" style="background:${ACCENTS[k]}"></button>`).join('')}</span></div>
+    <div class="row"><div class="t">Title font</div><span class="toggle">${[['script','Script'],['serif','Serif'],['clean','Clean']].map(([k,l])=>`<button data-ap="font" data-v="${k}" class="${appearance().font===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Row spacing</div><span class="toggle">${[['comfy','Comfortable'],['compact','Compact']].map(([k,l])=>`<button data-ap="density" data-v="${k}" class="${appearance().density===k?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Theme</div><span class="toggle">${['light','dark','system'].map(t=>`<button data-th="${t}" class="${(localStorage.getItem('todo_theme')||'system')===t?'on':''}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Install on this device</div><button class="btn sm ${isInstalled()?'sec':''}" id="inst">${isInstalled()?'Installed':'Install'}</button></div>
     <div class="row"><div class="t">Reset section layout (phone)</div><button class="btn sm sec" id="lay">Reset</button></div>
@@ -886,6 +990,7 @@ async function renderSettings(main){
   sec.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{ S.mealView=b.dataset.mv; saveSettings({meal_view:S.mealView}); render(); });
   sec.querySelector('#wgoal').onchange=async e=>{ const goal=Number(e.target.value); S.water={...(S.water||{glasses:0}),goal}; if(DEMO) return; const {error}=await sb.from('todo_water').upsert({owner_id:S.user.id,date:S.date,glasses:S.water.glasses||0,goal}); if(error) fail(error); };
   sec.querySelectorAll('[data-bw]').forEach(b=>b.onclick=async()=>{ await saveSettings({budget_window:b.dataset.bw}); await loadBudget(); render(); });
+  sec.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{ const a=appearance(); a[b.dataset.ap]=b.dataset.v; applyAppearance(a); saveSettings({appearance:a}); render(); });
   sec.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{ localStorage.setItem('todo_theme',b.dataset.th); applyTheme(); render(); });
   sec.querySelector('#inst').onclick=installSheet;
   sec.querySelector('#lay').onclick=()=>{ saveSettings({section_layout:DEFAULT_LAYOUT}); toast('Layout reset'); };
