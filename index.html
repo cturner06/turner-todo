@@ -21,7 +21,11 @@
 
   Budget row: calls bud_todo_summary() (owned by Budget) once per load; never reads bud_ tables.
 
-  Build number: const BUILD below. Bump it on every change.
+  URL modes: ?board = wall-screen board (clock, now marker, auto-refresh, F=fullscreen, 1-7=days, T=today)
+             ?add   = open the quick-add task sheet (used by the home-screen shortcut and Android share-to)
+
+  Build number: const BUILD below. Bump it on every change — the app compares it against the live file
+  every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
 -->
 <html lang="en">
 <head>
@@ -59,6 +63,35 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:
   radial-gradient(80vw 60vh at 50% 105%,var(--blob3),transparent 65%),var(--paper)}
 section{background:var(--glass);border:1px solid var(--glass-b);border-radius:16px;box-shadow:var(--glass-sh);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
 .addsec{background:var(--glass);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+/* board mode (wall screen) */
+html.board,html.board body{height:100%;overflow:hidden}
+html.board .page{height:100vh;max-width:none;padding:14px 22px 16px;display:flex;flex-direction:column;box-sizing:border-box}
+html.board header{display:flex;flex-direction:row;align-items:center;gap:18px;margin-bottom:12px;flex:none}
+html.board .hdr-top{display:flex;flex:1;align-items:center;gap:18px}
+html.board .title{font-size:40px;line-height:1;text-align:left;padding:0}
+html.board .datebox{flex:1;display:flex;flex-direction:row;align-items:center;gap:14px;justify-content:flex-end}
+html.board .datebox .d{font-size:18px}.html.board .datebox .d .pill{min-width:0;padding:6px 14px}
+html.board .clock{font:600 30px/1 Inter,sans-serif;letter-spacing:-1px;min-width:120px;text-align:right}
+html.board .nav{grid-column:auto;margin:0;font-size:13px}
+html.board .days button{flex:0 0 36px;font-size:15px;padding:3px 0}
+html.board #main{flex:1;min-height:0;display:flex;flex-direction:column}
+html.board .prio{flex:none;margin-bottom:12px}
+html.board .grid{flex:1;min-height:0;gap:16px}
+html.board .col{height:100%;min-height:0}
+html.board section{padding:14px 18px 14px}
+html.board .col section[data-key=todo]{flex:1;min-height:0}
+html.board .sched{flex:1;display:flex;flex-direction:column;min-height:0}
+html.board .sched table{flex:none;table-layout:fixed}
+html.board .sched td{height:auto;padding:4px 12px}
+html.board .sched tr:first-child{height:1px}
+html.board .sched tr.now td{background:var(--pri-bg)}
+html.board .sched tr.now td:first-child{color:var(--prio);font-weight:600}
+html.board .sched tr.past td{opacity:.45}
+html.board .sched .addrow{display:none}
+html.board .evi{font-size:16px}
+html.board .row{font-size:17px}
+html.board .tag.urg{animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 /* appearance controls */
 html[data-style=flat] section{background:var(--card);border:1px solid var(--line);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 html[data-style=paper] section{background:transparent;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0}
@@ -299,7 +332,11 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 10;
+const BUILD = 11;
+const PARAMS = new URLSearchParams(location.search);
+const BOARD = PARAMS.has('board');
+if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
+if(BOARD) document.documentElement.classList.add('board');
 const ACCENTS={green:'#1F6F5C',blue:'#3A5BA0',rust:'#B5651D',plum:'#7A3E6E',slate:'#4A5A6A',teal:'#1F7A8C'};
 const ACCENTS_DARK={green:'#5FBF9F',blue:'#8FA8E0',rust:'#E6A06A',plum:'#D08AC0',slate:'#9FB0C0',teal:'#6CC6D8'};
 function appearance(){ let a={}; try{ a=JSON.parse(localStorage.getItem('todo_appearance')||'{}'); }catch{} return Object.assign({style:'glass',wash:'sage',accent:'green',font:'script',density:'comfy'},a); }
@@ -314,7 +351,7 @@ applyTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('chang
 let installPrompt=null; window.addEventListener("beforeinstallprompt",e=>{ e.preventDefault(); installPrompt=e; });
 if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
 function isInstalled(){ return matchMedia("(display-mode: standalone)").matches || navigator.standalone===true; }
-const DEMO = new URLSearchParams(location.search).has('demo');
+const DEMO = PARAMS.has('demo');
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 /* ---------------- state ---------------- */
@@ -354,7 +391,7 @@ function sinceLabel(created, sel){ const c=created.slice(0,10); if(c>=sel) retur
 
 /* ---------------- auth ---------------- */
 async function boot(){
-  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); return; }
+  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); handleQuickAddParam(); return; }
   const {data:{session}}=await sb.auth.getSession();
   if(!session){ renderAuth(); return; }
   S.user=session.user;
@@ -381,6 +418,7 @@ async function afterLogin(){
     await handleGoogleReturn();
     await loadAll();
     renderApp();
+    handleQuickAddParam();
   }catch(e){ fail(e); }
 }
 
@@ -462,18 +500,20 @@ function render(){
 function renderHeader(){
   const hd=document.querySelector('header'); const week=weekOf(S.date); const t=today();
   const showDays=S.view==='daily';
-  hd.innerHTML=`<div class="hdr-top"><div class="title">Daily Planner</div>
+  hd.innerHTML=`<div class="hdr-top"><div class="title">Daily Planner</div>${BOARD?`<div class="clock" id="clock">${clockStr()}</div>`:''}
     <div class="datebox"><div class="d">${S.view==='daily'?`<span class="dl">DATE:</span><span class="pill">${longDate(S.date)}</span>`:''}</div>
     ${showDays?`<div class="days"><button class="arrow" data-w="-1">‹</button>${week.map(d=>{const x=fromIso(d);return `<button data-d="${d}" class="${d===S.date?'on':''} ${d===t?'today':''}">${DOW[x.getDay()][0]}</button>`;}).join('')}<button class="arrow" data-w="1">›</button></div>`:''}
     </div></div>
     <div class="nav">${['daily','projects','settings'].map(v=>`<button data-v="${v}" class="${S.view===v||(v==='projects'&&S.view==='project')?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(' · ')}
-    ${S.view==='daily'&&S.date!==t?` · <button data-today="1">Today</button>`:''}</div>`;
+    ${S.view==='daily'&&S.date!==t?` · <button data-today="1">Today</button>`:''}${BOARD?` · <button data-exit="1">Exit board</button>`:''}</div>`;
+  const ex=hd.querySelector('[data-exit]'); if(ex) ex.onclick=()=>{ location.search=''; };
   hd.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>goDate(b.dataset.d));
   hd.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>goDate(addDays(S.date,7*Number(b.dataset.w))));
   hd.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ S.view=b.dataset.v; S.project=null; render(); });
   const tb=hd.querySelector('[data-today]'); if(tb) tb.onclick=()=>goDate(t);
   const dl=hd.querySelector('.dl'); if(dl&&isMobile()) dl.remove();
 }
+function clockStr(){ const d=new Date(); let hh=d.getHours(); const ap=hh>=12?'PM':'AM'; hh=hh%12||12; return hh+':'+String(d.getMinutes()).padStart(2,'0')+' '+ap; }
 async function goDate(d){ S.date=d; try{ await loadDay(); }catch(e){ fail(e); } render(); if(S.gconnected) loadEvents(d); }
 
 /* ---------------- daily ---------------- */
@@ -488,14 +528,23 @@ function renderDaily(main){
     main.innerHTML='';
     const pr=secPriority(); pr.classList.add('prio'); main.appendChild(pr);
     const grid=h('<div class="grid"></div>'); const c1=h('<div class="col"></div>'), c2=h('<div class="col"></div>');
-    c1.append(secTodo(),secMeals(),secShopping()); c2.append(secSchedule(),secNotes());
+    if(BOARD){ c1.append(secTodo()); c2.append(secSchedule()); }
+    else { c1.append(secTodo(),secMeals(),secShopping()); c2.append(secSchedule(),secNotes()); }
     grid.append(c1,c2); main.appendChild(grid);
     requestAnimationFrame(()=>{
       const t=c1.querySelector('section[data-key=todo]'); const body=t.querySelector('.body');
-      c1.style.height='0px'; const H=c2.getBoundingClientRect().height; c1.style.height='';
-      body.style.height='0px'; const others=c1.scrollHeight; let avail=H-others; if(avail<252) avail=252;
+      c1.style.height='0px'; const H=c2.getBoundingClientRect().height;
+      c1.style.height=''; body.style.height='0px'; t.style.flex='0 0 auto';
+      const gap=parseFloat(getComputedStyle(c1).rowGap||getComputedStyle(c1).gap)||0;
+      const kids=[...c1.children]; const others=kids.reduce((a,k)=>a+k.getBoundingClientRect().height,0)+gap*(kids.length-1);
+      t.style.flex=''; let avail=H-others; if(avail<252) avail=252;
       const RH=rowH(); body.style.height=(Math.floor(avail/RH)*RH)+'px';
       if(t._fill) t._fill();
+      if(BOARD){ const sec=c2.querySelector('.sched'); const tbl=sec&&sec.querySelector('table');
+        if(tbl&&tbl.rows.length>1){ const cs=getComputedStyle(sec); const pad=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom);
+          const h2=sec.querySelector('h2').getBoundingClientRect().height; const th=tbl.rows[0].getBoundingClientRect().height;
+          const avail=sec.clientHeight-pad-h2-th-4; const trs=[...tbl.rows].slice(1); const rh=Math.max(34,Math.floor(avail/trs.length));
+          trs.forEach(tr=>{ tr.style.height=rh+'px'; }); } }
     });
   }
 }
@@ -814,8 +863,10 @@ function secSchedule(){
   // desktop hourly table
   const tbl=h(`<table><tr><th>time</th><th>activity</th></tr></table>`);
   const allday=evs.filter(e=>e.all_day); if(allday.length){ const tr=h(`<tr><td>all day</td><td></td></tr>`); for(const ev of allday) tr.lastElementChild.appendChild(evInline(ev)); tbl.appendChild(tr); }
-  for(let hr=6;hr<=21;hr++){
-    const tr=h(`<tr><td>${hr%12||12}:00 ${hr<12?'AM':'PM'}</td><td></td></tr>`);
+  const nowH=new Date().getHours(); const isToday=S.date===today();
+  const startH=(BOARD&&isToday)?Math.min(Math.max(6,nowH-1),16):6;
+  for(let hr=startH;hr<=21;hr++){
+    const tr=h(`<tr class="${isToday&&hr===nowH?'now':(isToday&&hr<nowH?'past':'')}"><td>${hr%12||12}:00 ${hr<12?'AM':'PM'}</td><td></td></tr>`);
     for(const ev of evs.filter(e=>!e.all_day&&new Date(e.start).getHours()===hr)) tr.lastElementChild.appendChild(evInline(ev));
     tbl.appendChild(tr);
   }
@@ -982,6 +1033,8 @@ async function renderSettings(main){
     <div class="row"><div class="t">Title font</div><span class="toggle">${[['script','Script'],['serif','Serif'],['clean','Clean']].map(([k,l])=>`<button data-ap="font" data-v="${k}" class="${appearance().font===k?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Row spacing</div><span class="toggle">${[['comfy','Comfortable'],['compact','Compact']].map(([k,l])=>`<button data-ap="density" data-v="${k}" class="${appearance().density===k?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Theme</div><span class="toggle">${['light','dark','system'].map(t=>`<button data-th="${t}" class="${(localStorage.getItem('todo_theme')||'system')===t?'on':''}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Resync app <span class="roll">· build ${BUILD}</span></div><button class="btn sm sec" id="resync">Resync</button></div>
+    <div class="row"><div class="t">Board mode (wall screen)</div><button class="btn sm sec" id="board">Open</button></div>
     <div class="row"><div class="t">Install on this device</div><button class="btn sm ${isInstalled()?'sec':''}" id="inst">${isInstalled()?'Installed':'Install'}</button></div>
     <div class="row"><div class="t">Reset section layout (phone)</div><button class="btn sm sec" id="lay">Reset</button></div>
     <div class="row"><div class="t">${esc(S.user.email)}</div><button class="btn sm sec" id="out">Sign out</button></div>
@@ -992,6 +1045,8 @@ async function renderSettings(main){
   sec.querySelectorAll('[data-bw]').forEach(b=>b.onclick=async()=>{ await saveSettings({budget_window:b.dataset.bw}); await loadBudget(); render(); });
   sec.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{ const a=appearance(); a[b.dataset.ap]=b.dataset.v; applyAppearance(a); saveSettings({appearance:a}); render(); });
   sec.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{ localStorage.setItem('todo_theme',b.dataset.th); applyTheme(); render(); });
+  sec.querySelector('#resync').onclick=resync;
+  sec.querySelector('#board').onclick=()=>{ location.search='?board'; };
   sec.querySelector('#inst').onclick=installSheet;
   sec.querySelector('#lay').onclick=()=>{ saveSettings({section_layout:DEFAULT_LAYOUT}); toast('Layout reset'); };
   sec.querySelector('#out').onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
@@ -1061,6 +1116,52 @@ function demoState(){
   S.shopTab='L2';
 }
 function demoRecipe(t){ return {title:t,servings:4,time_minutes:30,ingredients:[{item:'chicken thighs',amount:'1.5 lb'},{item:'bell peppers',amount:'3'},{item:'onion',amount:'1 large'},{item:'tortillas',amount:'8'},{item:'fajita seasoning',amount:'2 tbsp'},{item:'sour cream',amount:'1 cup'}],steps:['Slice chicken, peppers and onion.','Toss chicken in seasoning.','Sear chicken in a hot skillet 6–7 min.','Add peppers and onion, cook 5 min.','Warm tortillas and serve.']}; }
+
+/* ---------------- update check / resync ---------------- */
+async function checkForUpdate(auto){
+  if(DEMO||location.protocol!=='https:') return;
+  try{
+    const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}); const txt=await r.text();
+    const m=txt.match(/const BUILD = (\d+)/); const latest=m?Number(m[1]):0;
+    if(latest>BUILD){
+      if(BOARD||auto==='reload'){ resync(); return; }
+      if(document.getElementById('upd')) return;
+      const bar=h(`<div id="upd" class="toast" style="display:flex;gap:14px;align-items:center;bottom:auto;top:12px">New version (build ${latest}) ready <button style="color:#8FC7F2;font-weight:600" id="upd-go">Update now</button></div>`);
+      bar.querySelector('#upd-go').onclick=resync; document.body.appendChild(bar);
+    }
+  }catch{}
+}
+async function resync(){
+  try{ if('caches' in window){ for(const k of await caches.keys()) await caches.delete(k); } }catch{}
+  try{ if(navigator.serviceWorker){ const regs=await navigator.serviceWorker.getRegistrations(); for(const r of regs){ await r.update().catch(()=>{}); } } }catch{}
+  location.replace(location.pathname+(BOARD?'?board&':'?')+'v='+Date.now());
+}
+setTimeout(()=>checkForUpdate(),4000);
+setInterval(()=>checkForUpdate(),10*60*1000);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') checkForUpdate(); });
+
+/* ---------------- board timers, keys, quick add ---------------- */
+if(BOARD){
+  setInterval(()=>{ const c=document.getElementById('clock'); if(c) c.textContent=clockStr(); const t=today(); if(S.user&&S.date!==t&&S._boardDay!==t){ S._boardDay=t; goDate(t); } },30000);
+  setInterval(async()=>{ if(!S.user||DEMO) return; try{ await loadDay(); }catch{} if(S.gconnected) loadEvents(S.date,true); loadBudget(); render(); },5*60*1000);
+  window.addEventListener('keydown',e=>{ if(e.target.matches('input,textarea')) return;
+    if(e.key==='f'||e.key==='F'){ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+    if(/^[1-7]$/.test(e.key)){ goDate(weekOf(S.date)[Number(e.key)-1]); }
+    if(e.key==='t'||e.key==='T') goDate(today()); });
+}
+function quickAdd(prefill){
+  const list=dailyTodoList(); if(!list) return;
+  const sh=sheet(`<h3>Add a task</h3><input type="text" id="qa" placeholder="What needs doing?" value="${esc(prefill||'')}"><div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="qa-ok">Add</button></div>`);
+  const inp=sh.querySelector('#qa'); setTimeout(()=>inp.focus(),50);
+  const go=async()=>{ const v=inp.value.trim(); if(!v) return; closeSheet(); await addItem(list.id,v); toast('Added'); };
+  sh.querySelector('#qa-ok').onclick=go; inp.onkeydown=e=>{ if(e.key==='Enter') go(); };
+}
+function handleQuickAddParam(){
+  if(!(PARAMS.has('add')||PARAMS.has('text')||PARAMS.has('title'))) return;
+  const txt=[PARAMS.get('title'),PARAMS.get('text'),PARAMS.get('url')].filter(Boolean).join(' ').trim();
+  history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
+  quickAdd(txt);
+}
 
 /* ---------------- go ---------------- */
 window.addEventListener('resize',()=>{ clearTimeout(window._rz); window._rz=setTimeout(render,150); });

@@ -18,5 +18,38 @@
    "type": "image/png",
    "purpose": "any maskable"
   }
- ]
+ ],
+ "shortcuts": [
+  {
+   "name": "Add a task",
+   "short_name": "Add task",
+   "url": "./?add",
+   "icons": [
+    {
+     "src": "images/icon-192.png",
+     "sizes": "192x192"
+    }
+   ]
+  },
+  {
+   "name": "Board mode",
+   "short_name": "Board",
+   "url": "./?board",
+   "icons": [
+    {
+     "src": "images/icon-192.png",
+     "sizes": "192x192"
+    }
+   ]
+  }
+ ],
+ "share_target": {
+  "action": "./",
+  "method": "GET",
+  "params": {
+   "title": "title",
+   "text": "text",
+   "url": "url"
+  }
+ }
 }
