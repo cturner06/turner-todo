@@ -335,7 +335,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 14;
+const BUILD = 15;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -359,10 +359,20 @@ const DEMO = PARAMS.has('demo');
    so once Budget / Message Filter use the same storage adapter, one sign-in covers all of them. */
 const COOKIE_DOMAIN='turnerjonesmgmt.com';
 const useCookie=location.protocol==='https:'&&location.hostname.endsWith(COOKIE_DOMAIN);
+/* Browsers drop any cookie over ~4 KB, and a full Supabase session (tokens + whole user object)
+   is bigger than that — so the cookie holds a slimmed session (tokens + user id/email only) and the
+   full copy stays in localStorage as a fallback for this app alone. */
+function slimSession(v){
+  try{ const s=JSON.parse(v); if(!s||!s.access_token) return v; const u=s.user||{};
+    return JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,token_type:s.token_type||'bearer',expires_in:s.expires_in,expires_at:s.expires_at,
+      user:{id:u.id,email:u.email,aud:u.aud||'authenticated',role:u.role||'authenticated',app_metadata:u.app_metadata||{},user_metadata:{},created_at:u.created_at||''}});
+  }catch{ return v; }
+}
+function readCookie(k){ const m=document.cookie.match(new RegExp('(?:^|; )'+k.replace(/[.$?*|{}()\[\]\\\/+^]/g,'\\$&')+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; }
 const cookieStorage={
-  getItem:k=>{ const m=document.cookie.match(new RegExp('(?:^|; )'+k.replace(/[.$?*|{}()\[\]\\\/+^]/g,'\\$&')+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; },
-  setItem:(k,v)=>{ document.cookie=k+'='+encodeURIComponent(v)+'; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=31536000; Secure; SameSite=Lax'; },
-  removeItem:k=>{ document.cookie=k+'=; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=0; Secure; SameSite=Lax'; }
+  getItem:k=>{ const c=readCookie(k); if(c) return c; try{ return localStorage.getItem(k); }catch{ return null; } },
+  setItem:(k,v)=>{ document.cookie=k+'='+encodeURIComponent(slimSession(v))+'; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=31536000; Secure; SameSite=Lax'; try{ localStorage.setItem(k,v); }catch{} },
+  removeItem:k=>{ document.cookie=k+'=; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=0; Secure; SameSite=Lax'; try{ localStorage.removeItem(k); }catch{} }
 };
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, useCookie?{auth:{storage:cookieStorage,storageKey:'tp-auth',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}:undefined);
 sb.auth.onAuthStateChange((ev)=>{ if(ev==='PASSWORD_RECOVERY') setTimeout(()=>changePasswordSheet(true),300); });
@@ -428,6 +438,8 @@ function renderAuth(msg){
 }
 async function afterLogin(){
   try{
+    const {data:{session}}=await sb.auth.getSession();
+    if(!session){ renderAuth('Sign-in did not stick — try again.'); return; }
     const ok=await rpc('core_has_access',{p_app:'todo'});
     if(!ok){ await sb.auth.signOut(); renderAuth('No access to To-Do — ask Chris'); return; }
     await rpc('todo_bootstrap');
