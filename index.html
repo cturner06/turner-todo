@@ -21,6 +21,9 @@
 
   Budget row: calls bud_todo_summary() (owned by Budget) once per load; never reads bud_ tables.
 
+  Sign-in: shared Supabase Auth (one login for every family app); session cookie on .turnerjonesmgmt.com
+  so sign-in carries across apps once they all use the same adapter (see handoff note 2026-12-02).
+
   URL modes: ?board = wall-screen board (clock, now marker, auto-refresh, F=fullscreen, 1-7=days, T=today)
              ?add   = open the quick-add task sheet (used by the home-screen shortcut and Android share-to)
 
@@ -332,7 +335,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 12;
+const BUILD = 14;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -352,7 +355,17 @@ let installPrompt=null; window.addEventListener("beforeinstallprompt",e=>{ e.pre
 if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
 function isInstalled(){ return matchMedia("(display-mode: standalone)").matches || navigator.standalone===true; }
 const DEMO = PARAMS.has('demo');
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+/* Shared sign-in across the family apps: the session lives in a cookie on .turnerjonesmgmt.com,
+   so once Budget / Message Filter use the same storage adapter, one sign-in covers all of them. */
+const COOKIE_DOMAIN='turnerjonesmgmt.com';
+const useCookie=location.protocol==='https:'&&location.hostname.endsWith(COOKIE_DOMAIN);
+const cookieStorage={
+  getItem:k=>{ const m=document.cookie.match(new RegExp('(?:^|; )'+k.replace(/[.$?*|{}()\[\]\\\/+^]/g,'\\$&')+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; },
+  setItem:(k,v)=>{ document.cookie=k+'='+encodeURIComponent(v)+'; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=31536000; Secure; SameSite=Lax'; },
+  removeItem:k=>{ document.cookie=k+'=; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=0; Secure; SameSite=Lax'; }
+};
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, useCookie?{auth:{storage:cookieStorage,storageKey:'tp-auth',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}:undefined);
+sb.auth.onAuthStateChange((ev)=>{ if(ev==='PASSWORD_RECOVERY') setTimeout(()=>changePasswordSheet(true),300); });
 
 /* ---------------- state ---------------- */
 const S = {
@@ -402,7 +415,10 @@ function renderAuth(msg){
     <input id="em" type="email" placeholder="Email" autocomplete="username">
     <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
     <div class="err" id="aerr">${esc(msg||'')}</div>
-    <button class="btn" id="go" style="width:100%">Sign in</button></div>`;
+    <button class="btn" id="go" style="width:100%">Sign in</button>
+    <div style="text-align:center;margin-top:12px"><button id="forgot" style="color:var(--accent);font-size:13px">Forgot password?</button></div></div>`;
+  document.getElementById('forgot').onclick=async()=>{ const em=document.getElementById('em').value.trim(); if(!em){ document.getElementById('aerr').textContent='Type your email first.'; return; }
+    const {error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname}); document.getElementById('aerr').textContent=error?error.message:'Check your email for the reset link.'; };
   const go=async()=>{ const em=document.getElementById('em').value.trim(), pw=document.getElementById('pw').value;
     const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});
     if(error){ document.getElementById('aerr').textContent=error.message; return; }
@@ -574,6 +590,7 @@ function startDrag(el,e){
 function topRows(){
   const limit=addDays(S.date,30);
   let rows=S.top.filter(r=>!r.due_date||r.due_date<=limit||r.urgent||r.priority);
+  const br=budgetTopRow(); if(br) rows=[br,...rows];
   rows.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9')));
   return rows;
 }
@@ -581,6 +598,7 @@ function tagsFor(r){
   let s=''; if(r.urgent) s+=`<span class="tag urg">Urgent</span>`; else if(r.priority) s+=`<span class="tag pri">Priority</span>`;
   if(r.project_name) s+=`<span class="tag proj">${esc(r.project_name)}</span>`;
   else if(r.kind==='calendar') s+=`<span class="tag src">Calendar</span>`;
+  else if(r.kind==='budget') s+=`<span class="tag src">Budget</span>`;
   else if(r.list_kind==='shopping') s+=`<span class="tag src">${esc(r.list_name)}</span>`;
   else s+=`<span class="tag src">To Do</span>`;
   return s;
@@ -588,8 +606,9 @@ function tagsFor(r){
 function secPriority(){
   const sec=h(`<section data-key="priority">${secHead('priority')}<div class="prio-grid"></div></section>`);
   const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
-  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.title)}</div>${tagsFor(r)}</div>`);
-    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden'; return row; };
+  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${r.kind==='budget'?`<a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">${esc(r.title)}</a>`:esc(r.title)}</div>${tagsFor(r)}</div>`);
+    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden';
+    if(r.kind==='budget') row.ondblclick=budgetMenu; return row; };
   if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
   const shown=all.length>cap?all.slice(0,cap-1):all;
   for(const r of shown) g.appendChild(prow(r));
@@ -712,9 +731,25 @@ function budgetRow(){
   const w=S.settings.budget_window||'payday'; if(w==='off'||!S.budget) return null;
   const b=S.budget[w]; if(!b) return null;
   const late=Number(b.late_count)>0;
-  const row=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Budget</a> <span class="roll">· ${b.count} bill${b.count==1?'':'s'}${late?`, <span style="color:var(--urgent)">${b.late_count} late</span>`:''}</span></div><span class="count" style="background:var(--accent)">${money(b.amount)}</span></div>`);
+  const f=S.settings.budget_flags||{};
+  const row=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Budget</a> <span class="roll">· ${b.count} bill${b.count==1?'':'s'}${late?`, <span style="color:var(--urgent)">${b.late_count} late</span>`:''}</span></div>${f.urgent?'<span class="tag urg">Urgent</span>':f.priority?'<span class="tag pri">Priority</span>':''}<span class="count" style="background:var(--accent)">${money(b.amount)}</span><button class="more">⋯</button></div>`);
   row.querySelector('.count').title=`Through ${b.through}`;
+  row.querySelector('.more').onclick=budgetMenu;
   return row;
+}
+function budgetMenu(){
+  const f=S.settings.budget_flags||{};
+  const sh=sheet(`<h3>Budget</h3><div style="color:var(--mute);font-size:13px">Shows in Top Priority when flagged.</div>
+    <div class="opt"><span class="t">Priority</span><button class="sw ${f.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${f.urgent?'on':''}" data-k="urgent"></button></div>
+    <div class="actions"><a class="btn sec" href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener">Open Budget</a><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="bf-save">Save</button></div>`);
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  sh.querySelector('#bf-save').onclick=async()=>{ const flags={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')}; closeSheet(); await saveSettings({budget_flags:flags}); render(); };
+}
+function budgetTopRow(){
+  const w=S.settings.budget_window||'payday'; const f=S.settings.budget_flags||{}; if(w==='off'||!S.budget||!(f.priority||f.urgent)) return null;
+  const b=S.budget[w]; if(!b) return null;
+  return {id:'budget',kind:'budget',title:`Budget — ${b.count} bill${b.count==1?'':'s'}, ${money(b.amount)}${Number(b.late_count)>0?` (${b.late_count} late)`:''}`,urgent:!!f.urgent,priority:!!f.priority,due_date:b.through};
 }
 
 /* ---- Shopping ---- */
@@ -1038,7 +1073,8 @@ async function renderSettings(main){
     <div class="row"><div class="t">Board mode (wall screen)</div><button class="btn sm sec" id="board">Open</button></div>
     <div class="row"><div class="t">Install on this device</div><button class="btn sm ${isInstalled()?'sec':''}" id="inst">${isInstalled()?'Installed':'Install'}</button></div>
     <div class="row"><div class="t">Reset section layout (phone)</div><button class="btn sm sec" id="lay">Reset</button></div>
-    <div class="row"><div class="t">${esc(S.user.email)}</div><button class="btn sm sec" id="out">Sign out</button></div>
+    <div class="row"><div class="t">Password <span class="roll">· same login for every family app</span></div><button class="btn sm sec" id="chpw">Change</button></div>
+    <div class="row"><div class="t">${esc(S.user.email)}</div><span style="display:flex;gap:8px"><button class="btn sm sec" id="outall" title="Sign out on every device">Sign out everywhere</button><button class="btn sm sec" id="out">Sign out</button></span></div>
     <div class="empty">Daily Planner · build ${BUILD}</div></section>`);
   sec.querySelector('#gbtn').onclick=async()=>{ if(!S.gconnected) googleConnect(); else { if(!confirm('Disconnect Google Calendar?')) return; try{ await fn('todo-google',{action:'disconnect'}); S.gconnected=false; S.calendars=null; S.events={}; render(); }catch(e){ fail(e); } } };
   sec.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{ S.mealView=b.dataset.mv; saveSettings({meal_view:S.mealView}); render(); });
@@ -1051,6 +1087,8 @@ async function renderSettings(main){
   sec.querySelector('#inst').onclick=installSheet;
   sec.querySelector('#lay').onclick=()=>{ saveSettings({section_layout:DEFAULT_LAYOUT}); toast('Layout reset'); };
   sec.querySelector('#out').onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
+  sec.querySelector('#outall').onclick=async()=>{ if(!confirm('Sign out on every device and app?')) return; await sb.auth.signOut({scope:'global'}); location.reload(); };
+  sec.querySelector('#chpw').onclick=()=>changePasswordSheet(false);
   main.appendChild(sec);
   // shared lists (daily)
   const mineLists=S.lists.filter(l=>!l.project_id&&l.owner_id===S.user.id);
@@ -1083,6 +1121,16 @@ async function installSheet(){
     :android?['Tap the ⋮ menu in Chrome (top right).','Tap "Add to Home screen" or "Install app".','Tap Install.']
     :['In Chrome or Edge, click the install icon at the right end of the address bar.','Or open the browser menu and choose "Install Daily Planner".'];
   sheet(`<h3>Install Daily Planner</h3><div style="color:var(--mute);font-size:13px">Puts it on your home screen like an app, no browser bar.</div><ol class="steps" style="margin-top:12px">${steps.map(x=>`<li>${esc(x)}</li>`).join('')}</ol><div class="actions"><button class="btn" data-close>Got it</button></div>`);
+}
+
+/* ---------------- password ---------------- */
+function changePasswordSheet(recovery){
+  const sh=sheet(`<h3>${recovery?'Set a new password':'Change password'}</h3><div style="color:var(--mute);font-size:13px">This changes it for every family app at once.</div>
+    <label>New password</label><input type="password" id="pw1" autocomplete="new-password"><label>Again</label><input type="password" id="pw2" autocomplete="new-password">
+    <div class="err" id="pwerr"></div><div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="pwok">Save</button></div>`);
+  sh.querySelector('#pwok').onclick=async()=>{ const a=sh.querySelector('#pw1').value, b=sh.querySelector('#pw2').value, err=sh.querySelector('#pwerr');
+    if(a.length<8){ err.textContent='At least 8 characters.'; return; } if(a!==b){ err.textContent='They don\'t match.'; return; }
+    const {error}=await sb.auth.updateUser({password:a}); if(error){ err.textContent=error.message; return; } closeSheet(); toast('Password changed'); if(recovery) history.replaceState(null,'',location.pathname); };
 }
 
 /* ---------------- sheet ---------------- */
