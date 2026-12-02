@@ -332,7 +332,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 11;
+const BUILD = 12;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -504,9 +504,10 @@ function renderHeader(){
     <div class="datebox"><div class="d">${S.view==='daily'?`<span class="dl">DATE:</span><span class="pill">${longDate(S.date)}</span>`:''}</div>
     ${showDays?`<div class="days"><button class="arrow" data-w="-1">‹</button>${week.map(d=>{const x=fromIso(d);return `<button data-d="${d}" class="${d===S.date?'on':''} ${d===t?'today':''}">${DOW[x.getDay()][0]}</button>`;}).join('')}<button class="arrow" data-w="1">›</button></div>`:''}
     </div></div>
-    <div class="nav">${['daily','projects','settings'].map(v=>`<button data-v="${v}" class="${S.view===v||(v==='projects'&&S.view==='project')?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(' · ')}
+    <div class="nav">${['daily','projects'].map(v=>`<button data-v="${v}" class="${S.view===v||(v==='projects'&&S.view==='project')?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(' · ')}${BOARD?'':' · <button data-board="1">Board</button>'} · <button data-v="settings" class="${S.view==='settings'?'on':''}">Settings</button>
     ${S.view==='daily'&&S.date!==t?` · <button data-today="1">Today</button>`:''}${BOARD?` · <button data-exit="1">Exit board</button>`:''}</div>`;
   const ex=hd.querySelector('[data-exit]'); if(ex) ex.onclick=()=>{ location.search=''; };
+  const bb=hd.querySelector('[data-board]'); if(bb) bb.onclick=()=>{ location.search='?board'; };
   hd.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>goDate(b.dataset.d));
   hd.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>goDate(addDays(S.date,7*Number(b.dataset.w))));
   hd.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ S.view=b.dataset.v; S.project=null; render(); });
