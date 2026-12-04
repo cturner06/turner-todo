@@ -323,6 +323,14 @@ section.closed>*:not(h2){display:none}
   .datebox .d{font-size:16px}
   .days button{padding:7px 0;font-size:14px}
 }
+.row.kw .t{font-style:italic}
+.meal input.kwm{font-style:italic;color:var(--mute)}
+.kwnotes{display:flex;flex-direction:column;margin-bottom:6px}
+.kwnotes .row{min-height:30px}
+.kwadd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.kwadd input[type=text],.kwadd input:not([type]){flex:1;min-width:120px}
+.kwadd select{max-width:160px}
+.kwkeep{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);margin:0}
 </style>
 </head>
 <body>
@@ -335,7 +343,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 15;
+const BUILD = 18;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -382,7 +390,7 @@ const S = {
   user:null, view:'daily', date: today(), week:null, settings:null,
   lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
   top:[], events:{}, calendars:null, gconnected:false, links:[],
-  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[]
 };
 const SECTIONS = {priority:'Top Priority', schedule:'Schedule', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
 const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
@@ -469,16 +477,17 @@ async function loadAll(){
 }
 async function loadDay(){
   const week=weekOf(S.date), d0=week[0], d6=week[6];
-  const [items,meals,water,note,top,links]=await Promise.all([
+  const [items,meals,water,note,top,links,marks]=await Promise.all([
     sb.from('todo_items').select('*').order('sort_order').order('created_at'),
     sb.from('todo_meals').select('*').eq('owner_id',S.user.id).gte('date',d0).lte('date',d6),
     sb.from('todo_water').select('*').eq('owner_id',S.user.id).eq('date',S.date).maybeSingle(),
     sb.from('todo_notes').select('*').eq('owner_id',S.user.id).eq('date',S.date).maybeSingle(),
     sb.from('todo_v_top_priority').select('*'),
-    sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id)
+    sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id),
+    sb.from('todo_event_marks').select('*').eq('owner_id',S.user.id)
   ]);
   for(const r of [items,meals,water,note,top,links]) if(r.error) throw r.error;
-  S.items=items.data; S.meals=meals.data; S.water=water.data; S.note=note.data; S.top=top.data; S.links=links.data;
+  S.items=items.data; S.meals=meals.data; S.water=water.data; S.note=note.data; S.top=top.data; S.links=links.data; S.marks=marks.error?[]:marks.data;
 }
 async function refreshItems(){ const r=await sb.from('todo_items').select('*').order('sort_order').order('created_at'); if(r.error) throw r.error; S.items=r.data;
   const t=await sb.from('todo_v_top_priority').select('*'); if(!t.error) S.top=t.data;
@@ -603,13 +612,14 @@ function topRows(){
   const limit=addDays(S.date,30);
   let rows=S.top.filter(r=>!r.due_date||r.due_date<=limit||r.urgent||r.priority);
   const br=budgetTopRow(); if(br) rows=[br,...rows];
+  for(const x of kwEvents('priority')){ const mk=markFor(kwKey(x.ev)); if(mk.hidden||mk.done) continue; rows.push({id:kwKey(x.ev),kind:'kw',ev:x.ev,title:x.title,urgent:false,priority:true,due_date:S.date}); }
   rows.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9')));
   return rows;
 }
 function tagsFor(r){
   let s=''; if(r.urgent) s+=`<span class="tag urg">Urgent</span>`; else if(r.priority) s+=`<span class="tag pri">Priority</span>`;
   if(r.project_name) s+=`<span class="tag proj">${esc(r.project_name)}</span>`;
-  else if(r.kind==='calendar') s+=`<span class="tag src">Calendar</span>`;
+  else if(r.kind==='calendar'||r.kind==='kw') s+=`<span class="tag src">Calendar</span>`;
   else if(r.kind==='budget') s+=`<span class="tag src">Budget</span>`;
   else if(r.list_kind==='shopping') s+=`<span class="tag src">${esc(r.list_name)}</span>`;
   else s+=`<span class="tag src">To Do</span>`;
@@ -619,7 +629,7 @@ function secPriority(){
   const sec=h(`<section data-key="priority">${secHead('priority')}<div class="prio-grid"></div></section>`);
   const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
   const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${r.kind==='budget'?`<a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">${esc(r.title)}</a>`:esc(r.title)}</div>${tagsFor(r)}</div>`);
-    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden';
+    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden';
     if(r.kind==='budget') row.ondblclick=budgetMenu; return row; };
   if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
   const shown=all.length>cap?all.slice(0,cap-1):all;
@@ -659,7 +669,7 @@ function fillBlanks(body, list_id, placeholder, rowH, min){
 function dailyTodoList(){ return S.lists.find(l=>l.kind==='todo'&&!l.project_id&&l.owner_id===S.user.id); }
 function itemRow(it,opts={}){
   const since=opts.rollover?sinceLabel(it.created_at,S.date):'';
-  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><div class="box"></div><div class="t">${esc(it.title)}${since?`<span class="roll">· ${since}</span>`:''}</div>
+  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><div class="box"></div><div class="t">${esc(it.title)}${it.duration_min?`<span class="roll">· ${durLabel(it.duration_min)}</span>`:''}${since?`<span class="roll">· ${since}</span>`:''}</div>
     ${it.urgent?'<span class="tag urg">Urgent</span>':it.priority?'<span class="tag pri">Priority</span>':''}${it.source?`<span class="tag src">${esc(it.source)}</span>`:''}<button class="more">⋯</button></div>`);
   row.querySelector('.box').onclick=()=>setItem(it.id,{done:!it.done});
   row.querySelector('.more').onclick=()=>itemMenu(it);
@@ -676,14 +686,15 @@ function secTodo(){
     const doneToday=mine.filter(i=>i.done&&(i.done_at||'').slice(0,10)===S.date);
     open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority));
     for(const it of open) b.appendChild(itemRow(it,{rollover:true}));
+    for(const r of kwLines('todo')) b.appendChild(r);
     for(const it of later){ const r=itemRow(it); r.querySelector('.t').insertAdjacentHTML('beforeend',`<span class="roll">· due ${it.due_date.slice(5).replace('-','/')}</span>`); b.appendChild(r); }
     for(const it of doneToday) b.appendChild(itemRow(it));
-    if(!open.length&&!later.length&&!doneToday.length) b.appendChild(h('<div class="empty">Nothing on the list.</div>'));
+    if(!open.length&&!later.length&&!doneToday.length&&!b.children.length) b.appendChild(h('<div class="empty">Nothing on the list.</div>'));
   }
   const br=budgetRow(); if(br) b.appendChild(br);
   for(const p of S.projects){
     const c=S.pcounts.find(x=>x.project_id===p.id); const n=c?Number(c.open_count):0;
-    const row=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a></div><span class="count">${n}</span></div>`);
+    const row=h(`<div class="row pinned"><div style="width:20px;flex:none"></div><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a></div><span class="count">${n}</span></div>`);
     row.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); };
     b.appendChild(row);
   }
@@ -692,19 +703,46 @@ function secTodo(){
     const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v||!list) return; add.querySelector('input').value=''; await addItem(list.id,v); };
     add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
     b.appendChild(add);
-    sec.querySelector('[data-add]').onclick=()=>add.querySelector('input').focus();
+    sec.querySelector('[data-add]').onclick=()=>addTaskSheet(list);
   } else {
     sec.querySelector('.empty')?.remove();
     sec._fill=()=>{
       const cap=Math.max(1,Math.floor(b.clientHeight/rowH())); const rows=[...b.children];
-      if(rows.length>cap){ const keep=cap-1; const hidden=rows.length-keep; rows.slice(keep).forEach(r=>r.remove());
-        const rebuild=()=>{ const t=secTodo(); return [...t.querySelector('.body').children].filter(r=>!r.classList.contains('blank')&&!r.classList.contains('morerow')); };
-        b.appendChild(moreRow(hidden,'To Do List',rebuild)); return; }
+      /* Budget and project rows are pinned: when space runs out, tasks go to "More", never the pinned rows. */
+      const pinned=rows.filter(r=>r.classList.contains('pinned')), tasks=rows.filter(r=>!r.classList.contains('pinned'));
+      if(rows.length>cap){ const keep=Math.max(0,cap-1-pinned.length); const hidden=tasks.length-keep; tasks.slice(keep).forEach(r=>r.remove());
+        const rebuild=()=>{ const t=secTodo(); return [...t.querySelector('.body').children].filter(r=>!r.classList.contains('blank')&&!r.classList.contains('morerow')&&!r.classList.contains('pinned')); };
+        if(hidden>0){ const mr=moreRow(hidden,'To Do List',rebuild); b.insertBefore(mr,pinned[0]||null); } return; }
       fillBlanks(b, list?.id, 'Add a task…', rowH(), 1); };
-    sec.querySelector('[data-add]').onclick=()=>sec.querySelector('.row.blank input')?.focus();
+    sec.querySelector('[data-add]').onclick=()=>addTaskSheet(list);
   }
   return sec;
 }
+
+/* ---- Add a task (sheet): type it, or pick one of the day's calendar events ---- */
+const DURS=[['','—'],[15,'15 min'],[30,'30 min'],[45,'45 min'],[60,'1 hr'],[90,'1½ hr'],[120,'2 hr'],[180,'3 hr'],[240,'4 hr'],[480,'All day']];
+function durLabel(n){ n=Number(n)||0; const f=DURS.find(d=>d[0]===n); if(f) return f[1]; return n>=60?(n/60).toFixed(n%60?1:0)+' hr':n+' min'; }
+function durSelect(id,val){ return `<select id="${id}">${DURS.map(([v,l])=>`<option value="${v}" ${String(v)===String(val||'')?'selected':''}>${l}</option>`).join('')}</select>`; }
+function addTaskSheet(list){
+  if(!list){ toast('No To Do list yet'); return; }
+  const evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
+  const evDur=e=>e.all_day?null:Math.round((new Date(e.end)-new Date(e.start))/60000)||null;
+  const sh=sheet(`<h3>Add a task</h3>
+    ${evs.length?`<label>From today's calendar</label><select id="at-ev"><option value="">Pick an event…</option>${evs.map((e,i)=>`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`).join('')}</select>`:''}
+    <label>Task</label><input type="text" id="at-title" placeholder="What needs doing?">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due date</label><input type="date" id="at-due" value="${S.date}"></div><div><label>Duration</label>${durSelect('at-dur','')}</div></div>
+    <div class="opt"><span class="t">Priority</span><button class="sw" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw" data-k="urgent"></button></div>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="at-save">Add</button></div>`);
+  const title=sh.querySelector('#at-title'); setTimeout(()=>title.focus(),50);
+  const evSel=sh.querySelector('#at-ev'); if(evSel) evSel.onchange=()=>{ const e=evs[Number(evSel.value)]; if(!e) return; const m=kwMatch(e); title.value=m?m.title:e.title; sh.querySelector('#at-due').value=S.date; const d=evDur(e); if(d) sh.querySelector('#at-dur').value=String(DURS.find(x=>x[0]===d)?d:''); };
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  const save=async()=>{ const t=title.value.trim(); if(!t){ title.focus(); return; }
+    const extra={due_date:sh.querySelector('#at-due').value||null,duration_min:Number(sh.querySelector('#at-dur').value)||null,priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')};
+    closeSheet(); await addItem(list.id,t,extra); };
+  sh.querySelector('#at-save').onclick=save; title.onkeydown=e=>{ if(e.key==='Enter') save(); };
+}
+
 async function addItem(list_id,title,extra={}){
   if(DEMO){ S.items.push({id:'d'+Math.random(),list_id,title,done:false,created_at:S.date+'T12:00:00',...extra}); render(); return; }
   const {error}=await sb.from('todo_items').insert({list_id,title,...extra}); if(error){ fail(error); return; } await refreshItems();
@@ -722,10 +760,11 @@ function itemMenu(it){
     <div class="opt"><span class="t">Urgent</span><button class="sw ${it.urgent?'on':''}" data-k="urgent"></button></div>
     <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
+    <label>Duration</label>${durSelect('it-dur',it.duration_min)}
     <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ b.classList.toggle('on'); });
   sh.querySelector('#it-save').onclick=async()=>{
-    const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),title:sh.querySelector('#it-title').value.trim()||it.title,due_date:sh.querySelector('#it-due').value||null};
+    const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),title:sh.querySelector('#it-title').value.trim()||it.title,due_date:sh.querySelector('#it-due').value||null,duration_min:Number(sh.querySelector('#it-dur').value)||null};
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
@@ -744,7 +783,7 @@ function budgetRow(){
   const b=S.budget[w]; if(!b) return null;
   const late=Number(b.late_count)>0;
   const f=S.settings.budget_flags||{};
-  const row=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Budget</a> <span class="roll">· ${b.count} bill${b.count==1?'':'s'}${late?`, <span style="color:var(--urgent)">${b.late_count} late</span>`:''}</span></div>${f.urgent?'<span class="tag urg">Urgent</span>':f.priority?'<span class="tag pri">Priority</span>':''}<span class="count" style="background:var(--accent)">${money(b.amount)}</span><button class="more">⋯</button></div>`);
+  const row=h(`<div class="row pinned"><div style="width:20px;flex:none"></div><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Budget</a> <span class="roll">· ${b.count} bill${b.count==1?'':'s'}${late?`, <span style="color:var(--urgent)">${b.late_count} late</span>`:''}</span></div>${f.urgent?'<span class="tag urg">Urgent</span>':f.priority?'<span class="tag pri">Priority</span>':''}<span class="count" style="background:var(--accent)">${money(b.amount)}</span><button class="more">⋯</button></div>`);
   row.querySelector('.count').title=`Through ${b.through}`;
   row.querySelector('.more').onclick=budgetMenu;
   return row;
@@ -777,6 +816,7 @@ function secShopping(){
   if(cur){
     const mine=S.items.filter(i=>i.list_id===cur.id); const open=mine.filter(i=>!i.done), done=mine.filter(i=>i.done);
     open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority));
+    for(const r of kwShoppingRows(cur.id)) body.appendChild(r);
     for(const it of open) body.appendChild(itemRow(it));
     for(const it of done.slice(0,10)) body.appendChild(itemRow(it));
     if(isMobile()){
@@ -820,14 +860,19 @@ function secMeals(){
     if(days.length>1){ const x=fromIso(d); box.appendChild(h(`<div class="weekday">${DOW[x.getDay()]} ${x.getMonth()+1}/${x.getDate()}</div>`)); }
     for(const slot of ['breakfast','lunch','dinner']){
       const m=S.meals.find(x=>x.date===d&&x.slot===slot);
-      const row=h(`<div class="meal"><div class="slot">${slot}</div><input placeholder="—" value="${esc(m?.title||'')}"><div class="ops"></div></div>`);
+      const mirror=!m?.title?kwMeal(d,slot):null;
+      const row=h(`<div class="meal"><div class="slot">${slot}</div><input placeholder="—" value="${esc(m?.title||mirror||'')}" ${mirror?'class="kwm" title="From your calendar"':''}><div class="ops"></div></div>`);
       const inp=row.querySelector('input');
       inp.onchange=()=>saveMeal(d,slot,inp.value.trim());
       inp.onkeydown=e=>{ if(e.key==='Enter') inp.blur(); };
       const ops=row.querySelector('.ops');
-      if(m?.title){
+      if(mirror){ const ub=h(`<button>Recipe</button>`); ub.onclick=async()=>{ await saveMeal(d,slot,mirror); const mm=S.meals.find(x=>x.date===d&&x.slot===slot); if(mm) showRecipe(mm); }; ops.appendChild(ub); }
+      else if(m?.title){
         const rb=h(`<button>${m.recipe?'Recipe ✓':'Recipe'}</button>`); rb.onclick=()=>showRecipe(m); ops.appendChild(rb);
-        const ab=h(`<button>Add to Gro${m.recipe?` (${(m.recipe.ingredients||[]).length})`:''}</button>`); ab.onclick=()=>addToGro(m); ops.appendChild(ab);
+        const ab=h(`<button>Add to list${m.recipe?` (${(m.recipe.ingredients||[]).length})`:''}</button>`); ab.onclick=()=>addToGro(m); ops.appendChild(ab);
+        const eb=h(`<button class="m">Change</button>`); eb.onclick=()=>{ inp.focus(); inp.select(); }; ops.appendChild(eb);
+      } else {
+        const ab=h(`<button>+ Add meal</button>`); ab.onclick=()=>mealSheet(d,slot); ops.appendChild(ab);
       }
       box.appendChild(row);
     }
@@ -850,12 +895,39 @@ async function showRecipe(m){
   const sh=sheet(`<h3>${esc(r.title||m.title)}</h3><div style="color:var(--mute);font-size:13px">${r.servings?`Serves ${r.servings}`:''}${r.time_minutes?` · ${r.time_minutes} min`:''}</div>
     <label>Ingredients</label>${(r.ingredients||[]).map(i=>`<div class="ing"><span class="t" style="flex:1">${esc(i.item)}</span><span style="color:var(--mute)">${esc(i.amount||'')}</span></div>`).join('')}
     <label>Steps</label><ol class="steps">${(r.steps||[]).map(s=>`<li>${esc(s)}</li>`).join('')}</ol>
-    <div class="actions"><button class="btn sec" id="rc-redo">Look up again</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="rc-gro">Add to Gro</button></div>`);
+    <div class="actions"><button class="btn sec" id="rc-redo">Look up again</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="rc-gro">Add to list</button></div>`);
   sh.querySelector('#rc-gro').onclick=()=>{ closeSheet(); addToGro(m); };
   sh.querySelector('#rc-redo').onclick=async()=>{ closeSheet(); m.recipe=null; render(); showRecipe(m); };
 }
+
+function mealSheet(date,slot){
+  const sh=sheet(`<h3>${slot[0].toUpperCase()+slot.slice(1)} · ${longDate(date)}</h3><label>What's for ${slot}?</label><input type="text" id="ms-title" placeholder="e.g. Chicken fajitas">
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn sec" id="ms-recipe">Save + look up recipe</button><button class="btn" id="ms-save">Save</button></div>`);
+  const inp=sh.querySelector('#ms-title'); setTimeout(()=>inp.focus(),50);
+  const go=async(lookup)=>{ const t=inp.value.trim(); if(!t){ inp.focus(); return; } closeSheet(); await saveMeal(date,slot,t); if(lookup){ const m=S.meals.find(x=>x.date===date&&x.slot===slot); if(m) showRecipe(m); } };
+  sh.querySelector('#ms-save').onclick=()=>go(false); sh.querySelector('#ms-recipe').onclick=()=>go(true); inp.onkeydown=e=>{ if(e.key==='Enter') go(false); };
+}
+async function pickShoppingList(){ // returns a list (may create one)
+  const lists=S.lists.filter(l=>l.kind==='shopping'&&!l.project_id);
+  return new Promise(res=>{
+    const sh=sheet(`<h3>Which list?</h3><select id="pl">${lists.map(l=>`<option value="${esc(l.id)}" ${l.id===(groList()?.id)?'selected':''}>${esc(l.name)}</option>`).join('')}<option value="__new">+ New list…</option></select>
+      <div id="pl-newrow" style="display:${lists.length?'none':''};margin-top:8px"><label>List name</label><input type="text" id="pl-new" placeholder="Gro"></div>
+      <div class="actions"><button class="btn sec" data-close id="pl-cancel">Cancel</button><button class="btn" id="pl-ok">Next</button></div>`);
+    const sel=sh.querySelector('#pl'); if(!lists.length) sel.value='__new';
+    sel.onchange=()=>{ sh.querySelector('#pl-newrow').style.display=sel.value==='__new'?'':'none'; };
+    sh.querySelector('#pl-cancel').onclick=()=>res(null);
+    sh.querySelector('#pl-ok').onclick=async()=>{
+      if(sel.value!=='__new'){ closeSheet(); res(lists.find(l=>l.id===sel.value)); return; }
+      const name=(sh.querySelector('#pl-new').value.trim()||'Gro'); closeSheet();
+      if(DEMO){ const l={id:'l'+Math.random(),kind:'shopping',project_id:null,name,owner_id:S.user.id}; S.lists.push(l); res(l); return; }
+      const {data,error}=await sb.from('todo_lists').insert({kind:'shopping',project_id:null,name}).select().single(); if(error){ fail(error); res(null); return; }
+      S.lists.push(data); res(data);
+    };
+  });
+}
+
 async function addToGro(m){
-  const gro=groList(); if(!gro){ toast('Make a Gro list first'); return; }
+  const gro=await pickShoppingList(); if(!gro) return;
   if(!m.recipe){ await showRecipe(m); closeSheet(); if(!m.recipe) return; }
   const ings=m.recipe.ingredients||[];
   const sh=sheet(`<h3>Add to ${esc(gro.name)}</h3><div style="color:var(--mute);font-size:13px">Untick what you already have.</div>
@@ -885,18 +957,72 @@ async function saveWater(n){ S.water={...(S.water||{owner_id:S.user.id,date:S.da
 /* ---- Notes ---- */
 let noteTimer=null;
 function secNotes(){
-  const sec=h(`<section data-key="notes" class="notes">${secHead('notes')}<textarea placeholder="Notes for the day…">${esc(S.note?.body||'')}</textarea></section>`);
+  const sec=h(`<section data-key="notes" class="notes">${secHead('notes')}<div class="kwnotes"></div><textarea placeholder="Notes for the day…">${esc(S.note?.body||'')}</textarea></section>`);
+  const kn=sec.querySelector('.kwnotes'); const kl=kwLines('notes'); if(kl.length) for(const r of kl){ r.querySelector('.box').remove(); kn.appendChild(r); } else kn.remove();
   const ta=sec.querySelector('textarea');
   ta.oninput=()=>{ clearTimeout(noteTimer); noteTimer=setTimeout(()=>saveNote(ta.value),700); };
   return sec;
 }
 async function saveNote(body){ S.note={...(S.note||{owner_id:S.user.id,date:S.date}),body}; if(DEMO) return; const {error}=await sb.from('todo_notes').upsert({owner_id:S.user.id,date:S.date,body,updated_at:new Date().toISOString()},{onConflict:'owner_id,date'}); if(error) fail(error); }
 
+
+/* ---- Keywords: a calendar event whose title STARTS with a keyword is mirrored into another section ----
+   Rules live in settings.keywords: [{kw, target:'todo'|'priority'|'meal'|'shopping'|'notes', slot, list_id, keep}]
+   Mirror = the line follows the event (edit/move/delete it in Google and the line follows). Done / Remove are
+   remembered per event in todo_event_marks, so removing a line never touches the calendar. */
+function kwRules(){ return Array.isArray(S.settings.keywords)?S.settings.keywords:[]; }
+function kwMatch(ev){
+  const t=String(ev.title||'');
+  for(const r of kwRules()){
+    const kw=String(r.kw||'').trim(); if(!kw) continue;
+    if(t.slice(0,kw.length).toLowerCase()!==kw.toLowerCase()) continue;
+    const rest=t.slice(kw.length); if(rest&&!/^[\s:\-–—|·]/.test(rest)) continue;   // "Task - x" / "Task: x" / "Task x", not "Tasks"
+    return {rule:r, title:rest.replace(/^[\s:\-–—|·]+/,'').trim()||t};
+  }
+  return null;
+}
+function kwKey(ev,n){ return ev.calendar_id+'|'+ev.id+(n!=null?'#'+n:''); }
+function markFor(key){ return S.marks.find(m=>m.key===key)||{}; }
+async function setMark(key,patch){
+  const ex=S.marks.find(m=>m.key===key); if(ex) Object.assign(ex,patch); else S.marks.push({key,...patch});
+  render(); if(DEMO) return;
+  const rec={owner_id:S.user.id,key,...patch,updated_at:new Date().toISOString()}; if(patch.done!==undefined) rec.done_at=patch.done?new Date().toISOString():null;
+  const {error}=await sb.from('todo_event_marks').upsert(rec); if(error) fail(error);
+}
+function kwEvents(target){
+  return (S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)).map(ev=>{ const m=kwMatch(ev); return m&&m.rule.target===target?{ev,...m}:null; }).filter(Boolean);
+}
+function kwInSchedule(ev){ const m=kwMatch(ev); return !m||m.rule.keep!==false; }
+function kwRow(ev,title,n,opts={}){
+  const key=kwKey(ev,n), mk=markFor(key);
+  const row=h(`<div class="row kw ${mk.done?'done':''}"><div class="box"></div><div class="t">${esc(title)}</div><span class="tag src">${esc(opts.tag||'Calendar')}</span><button class="more">⋯</button></div>`);
+  row.querySelector('.box').onclick=()=>setMark(key,{done:!mk.done});
+  row.querySelector('.more').onclick=()=>{
+    const sh=sheet(`<h3>${esc(title)}</h3><div style="color:var(--mute);font-size:13px">From your calendar: ${esc(ev.title)} · ${esc(ev.calendar_name)}</div>
+      <div class="actions"><button class="btn sec" id="kw-rm">Remove this line</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="kw-ev">Open event</button></div>`);
+    sh.querySelector('#kw-rm').onclick=()=>{ closeSheet(); setMark(key,{hidden:true}); };
+    sh.querySelector('#kw-ev').onclick=()=>{ closeSheet(); eventMenu(ev); };
+  };
+  return row;
+}
+function kwLines(target){ // one row per matched event (not removed)
+  return kwEvents(target).filter(x=>!markFor(kwKey(x.ev)).hidden).map(x=>kwRow(x.ev,x.title));
+}
+function kwShoppingRows(list_id){ // description lines of matched events for this list
+  const out=[];
+  for(const x of kwEvents('shopping')){ if(x.rule.list_id!==list_id) continue;
+    const lines=String(x.ev.description||'').split('\n').map(l=>l.replace(/^[\s\-\*•·]+/,'').trim()).filter(Boolean);
+    lines.forEach((l,n)=>{ const key=kwKey(x.ev,n); if(!markFor(key).hidden) out.push(kwRow(x.ev,l,n,{tag:x.title})); });
+  }
+  return out;
+}
+function kwMeal(date,slot){ if(date!==S.date) return null; const x=kwEvents('meal').find(x=>(x.rule.slot||'dinner')===slot&&!markFor(kwKey(x.ev)).hidden); return x?x.title:null; }
+
 /* ---- Schedule ---- */
 function linkFor(ev){ return S.links.find(l=>l.google_event_id===ev.id&&l.calendar_id===ev.calendar_id); }
 function hiddenCals(){ return Array.isArray(S.settings.hidden_calendars)?S.settings.hidden_calendars:[]; }
 function secSchedule(){
-  const evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
+  const evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)&&kwInSchedule(e));
   const sub=S.gconnected?`<button class="act" data-addev>+ Add</button>`:`<button class="act" data-gc>Connect Google Calendar</button>`;
   const sec=h(`<section data-key="schedule" class="sched">${secHead('schedule',sub)}<div class="evlist"></div></section>`);
   const list=sec.querySelector('.evlist');
@@ -1107,6 +1233,7 @@ async function renderSettings(main){
   const sh=h(`<section><h2><span class="lbl">Sharing</span></h2><div class="body"></div></section>`); const b=sh.querySelector('.body');
   for(const l of mineLists){ const r=h(`<div class="row"><div class="t">${esc(l.name)} <span class="tag src">${l.kind}</span></div><button class="act" style="color:var(--accent);font-size:13px">+ Share</button><span class="shl" data-id="${l.id}"></span></div>`); r.querySelector('.act').onclick=()=>shareSheet('list',l.id,l.name); b.appendChild(r); }
   main.appendChild(sh);
+  main.appendChild(keywordsSection());
   if(!DEMO){
     loadShares().then(all=>{ for(const s of all.filter(x=>x.target_type==='list')){ const slot=sh.querySelector(`.shl[data-id="${s.target_id}"]`); if(!slot) continue; const t=h(`<span class="tag src" title="Remove">${esc(s.email)} ×</span>`); t.style.cursor='pointer'; t.onclick=()=>unshare(s.id); slot.appendChild(t);} }).catch(()=>{});
     if(S.gconnected){ await loadCalendars(); const sel=sec.querySelector('#defcal'); const cals=(S.calendars||[]).filter(c=>c.writable); sel.innerHTML=cals.map(c=>`<option value="${esc(c.id)}" ${c.id===(S.settings.default_calendar_id||cals.find(x=>x.primary)?.id)?'selected':''}>${esc(c.name)}</option>`).join(''); sel.onchange=()=>saveSettings({default_calendar_id:sel.value}); }
@@ -1122,6 +1249,39 @@ async function renderSettings(main){
     }
     main.appendChild(cs);
   }
+}
+
+
+/* ---- Settings: Keywords ---- */
+const KW_TARGETS={todo:'To Do List',priority:'Top Priority',meal:'Meal Plan',shopping:'Shopping List',notes:'Notes'};
+function keywordsSection(){
+  const sec=h(`<section><h2><span class="lbl">Keywords</span></h2><div class="empty" style="padding:0 0 8px">A calendar event whose title starts with a keyword also shows in that section — "Task - Meet about SNC" puts "Meet about SNC" on the To Do List. For a shopping list, the items go one per line in the event's description.</div><div class="body"></div>
+    <div class="kwadd"><input id="kw-kw" placeholder="Keyword"><select id="kw-t">${Object.entries(KW_TARGETS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+      <select id="kw-slot" style="display:none">${['breakfast','lunch','dinner'].map(x=>`<option value="${x}">${x}</option>`).join('')}</select>
+      <select id="kw-list" style="display:none">${S.lists.filter(l=>l.kind==='shopping'&&!l.project_id).map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select>
+      <label class="kwkeep"><input type="checkbox" id="kw-keep" checked> keep in Schedule</label><button class="btn sm" id="kw-add">Add</button></div></section>`);
+  const b=sec.querySelector('.body');
+  const rules=kwRules();
+  if(!rules.length) b.appendChild(h('<div class="empty">No keywords yet.</div>'));
+  rules.forEach((r,i)=>{
+    const where=KW_TARGETS[r.target]+(r.target==='meal'?` · ${r.slot||'dinner'}`:r.target==='shopping'?` · ${esc(S.lists.find(l=>l.id===r.list_id)?.name||'?')}`:'');
+    const row=h(`<div class="row"><div class="t"><b>${esc(r.kw)}</b> <span class="roll">→ ${where}${r.keep===false?' · moved out of Schedule':''}</span></div><button class="act" style="color:var(--urgent)">Remove</button></div>`);
+    row.querySelector('.act').onclick=async()=>{ const next=rules.filter((_,j)=>j!==i); await saveSettings({keywords:next}); render(); };
+    b.appendChild(row);
+  });
+  const t=sec.querySelector('#kw-t'), slot=sec.querySelector('#kw-slot'), list=sec.querySelector('#kw-list');
+  const sync=()=>{ slot.style.display=t.value==='meal'?'':'none'; list.style.display=t.value==='shopping'?'':'none';
+    if(t.value==='shopping'){ const kw=sec.querySelector('#kw-kw').value.trim().toLowerCase(); const m=[...list.options].find(o=>o.text.toLowerCase()===kw); if(m) list.value=m.value; } };
+  t.onchange=sync; sec.querySelector('#kw-kw').oninput=sync;
+  sec.querySelector('#kw-add').onclick=async()=>{
+    const kw=sec.querySelector('#kw-kw').value.trim(); if(!kw) return;
+    if(rules.some(r=>r.kw.toLowerCase()===kw.toLowerCase())){ toast('That keyword is already set'); return; }
+    const rule={kw,target:t.value,keep:sec.querySelector('#kw-keep').checked};
+    if(t.value==='meal') rule.slot=slot.value;
+    if(t.value==='shopping'){ if(!list.value){ toast('Make a shopping list first'); return; } rule.list_id=list.value; }
+    await saveSettings({keywords:[...rules,rule]}); render();
+  };
+  return sec;
 }
 
 /* ---------------- install ---------------- */
@@ -1158,7 +1318,7 @@ function closeSheet(){ document.querySelectorAll('.overlay').forEach(o=>o.remove
 /* ---------------- demo data (?demo=1) ---------------- */
 function demoState(){
   const me='demo'; const d=S.date; const td=l=>({id:l,owner_id:me});
-  S.settings={meal_view:'day',section_layout:DEFAULT_LAYOUT};
+  S.settings={meal_view:'day',section_layout:DEFAULT_LAYOUT,keywords:[{kw:'Task',target:'todo',keep:false},{kw:'Gro',target:'shopping',list_id:'L2',keep:true},{kw:'Dinner',target:'meal',slot:'dinner',keep:true},{kw:'Note',target:'notes',keep:false},{kw:'Priority',target:'priority',keep:true}]};
   S.lists=[{id:'L1',kind:'todo',name:'To Do',project_id:null,owner_id:me},{id:'L2',kind:'shopping',name:'Gro',project_id:null,owner_id:me},{id:'L3',kind:'shopping',name:'Christmas',project_id:null,owner_id:me},{id:'L4',kind:'todo',name:'To Do',project_id:'P1',owner_id:me},{id:'L5',kind:'todo',name:'To Do',project_id:'P2',owner_id:me}];
   S.projects=[{id:'P1',name:'Christmas Party',event_date:addDays(d,40),owner_id:me},{id:'P2',name:'Birthday trip',event_date:addDays(d,20),owner_id:me}];
   const c=addDays(d,-2)+'T12:00:00';
@@ -1166,10 +1326,10 @@ function demoState(){
     {id:'g1',list_id:'L2',title:'Dog food',priority:true,created_at:c},{id:'g2',list_id:'L2',title:'Chicken thighs',source:'Chicken fajitas',created_at:c},{id:'g3',list_id:'L2',title:'Bell peppers',source:'Chicken fajitas',created_at:c},{id:'g4',list_id:'L2',title:'Milk',done:true,created_at:c},{id:'g5',list_id:'L2',title:'Tortillas',source:'Chicken fajitas',created_at:c},{id:'x1',list_id:'L3',title:'Yard lights',priority:true,created_at:c},
     {id:'p1',list_id:'L4',title:'Book the venue',priority:true,due_date:addDays(d,12),created_at:c},{id:'p2',list_id:'L4',title:'Send invites',due_date:addDays(d,25),created_at:c},{id:'p3',list_id:'L5',title:'Book hotel',priority:true,due_date:addDays(d,5),created_at:c},{id:'p4',list_id:'L5',title:'Pack',created_at:c}].map(i=>({done:false,priority:false,urgent:false,...i}));
   S.pcounts=[{project_id:'P1',open_count:2},{project_id:'P2',open_count:2}];
-  S.meals=[{id:'m1',date:d,slot:'breakfast',title:'Eggs & grits'},{id:'m2',date:d,slot:'lunch',title:'Leftover chili'},{id:'m3',date:d,slot:'dinner',title:'Chicken fajitas',recipe:demoRecipe('Chicken fajitas')}];
+  S.meals=[{id:'m1',date:d,slot:'breakfast',title:'Eggs & grits'},{id:'m2',date:d,slot:'lunch',title:'Leftover chili'},{id:'m3',date:addDays(d,1),slot:'dinner',title:'Chicken fajitas',recipe:demoRecipe('Chicken fajitas')}];
   S.water={glasses:3,goal:8}; S.note={body:'Ask Beau about the Intune pilot dates.'};
   S.gconnected=true; S.calendars=[{id:'c1',name:'Family',writable:true,primary:true},{id:'c2',name:'Personal',writable:true}];
-  S.events={[d]:[{id:'e1',calendar_id:'c3',calendar_name:'Work',color:'#3A5BA0',title:'Standup',start:d+'T08:00:00',end:d+'T08:30:00'},{id:'e2',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Lunch w/ Beau',start:d+'T12:30:00',end:d+'T13:30:00'},{id:'e3',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Dentist',start:d+'T16:30:00',end:d+'T17:30:00'},{id:'e4',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Tech ministry call',start:d+'T18:00:00',end:d+'T19:00:00'}]};
+  S.events={[d]:[{id:'e1',calendar_id:'c3',calendar_name:'Work',color:'#3A5BA0',title:'Standup',start:d+'T08:00:00',end:d+'T08:30:00'},{id:'e2',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Lunch w/ Beau',start:d+'T12:30:00',end:d+'T13:30:00'},{id:'e3',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Dentist',start:d+'T16:30:00',end:d+'T17:30:00'},{id:'e4',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Tech ministry call',start:d+'T18:00:00',end:d+'T19:00:00'},{id:'e5',calendar_id:'c2',calendar_name:'AU Personal',color:'#7A4E9E',title:'Task - Meet about SNC - SunCHECK',start:d+'T10:00:00',end:d+'T10:30:00'},{id:'e6',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Gro - Walmart run',start:d+'T17:30:00',end:d+'T18:00:00',description:'Paper towels\nCoffee\nBananas'},{id:'e7',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Note: Bring the projector home',start:d,end:addDays(d,1),all_day:true},{id:'e9',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Dinner: Tacos',start:d+'T18:30:00',end:d+'T19:30:00'},{id:'e8',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Priority - Sign the listing agreement',start:d+'T14:00:00',end:d+'T14:30:00'}]};
   S.links=[{owner_id:me,calendar_id:'c1',google_event_id:'e3',title:'4:30 Dentist',priority:true,urgent:false},{owner_id:me,calendar_id:'c2',google_event_id:'e2',title:'12:30 Lunch w/ Beau',priority:true,urgent:false}];
   const L=id=>S.lists.find(l=>l.id===id), P=id=>S.projects.find(p=>p.id===id);
   S.top=[...S.items.filter(i=>!i.done&&(i.urgent||i.priority||(L(i.list_id).project_id&&i.due_date))).map(i=>({...i,kind:'item',list_kind:L(i.list_id).kind,list_name:L(i.list_id).name,project_name:P(L(i.list_id).project_id)?.name})),
