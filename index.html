@@ -308,7 +308,9 @@ section.closed>*:not(h2){display:none}
   .notes textarea{border-top:0;border-radius:12px;min-height:140px;flex:1}
   .col section.notes{flex:1;display:flex;flex-direction:column}
   .tabs{padding:0 0 8px}
-  .shop{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;grid-auto-rows:var(--rowh)}
+  .shop{display:grid;grid-template-columns:1fr 1fr 1fr;column-gap:16px;grid-auto-rows:var(--rowh)}
+  .shop .row{gap:6px;font-size:14px}
+  .shop .row .more{padding:0 2px}
   .shop .row{font-size:15px;padding:0;height:var(--rowh)}
   .shop .box{width:9px;height:9px;border-radius:50%}
   .shop .row.done .box{background:var(--ink)}
@@ -357,7 +359,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 29;
+const BUILD = 30;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -919,8 +921,9 @@ function secShopping(){
       sec.appendChild(add);
     } else {
       const rows=[...body.children];
-      if(rows.length>14){ rows.slice(13).forEach(r=>r.remove()); body.appendChild(moreRow(rows.length-13,cur.name,()=>{ const all=[...open,...done]; return all.map(it=>itemRow(it)); })); }
-      else { const shown=body.children.length; for(let i=shown;i<14;i++) body.appendChild(blankRow(cur.id, i===shown?`Add to ${cur.name}…`:'')); }
+      const CAP=9; // desktop: 3 columns × 3 lines, the rest behind More
+      if(rows.length>CAP){ rows.slice(CAP-1).forEach(r=>r.remove()); body.appendChild(moreRow(rows.length-(CAP-1),cur.name,()=>{ const all=[...open,...done]; return all.map(it=>itemRow(it)); })); }
+      else { const shown=body.children.length; for(let i=shown;i<CAP;i++) body.appendChild(blankRow(cur.id, i===shown?`Add to ${cur.name}…`:'')); }
     }
   } else body.appendChild(h('<div class="empty">No lists yet.</div>'));
   sec.querySelector('[data-new]').onclick=()=>newList('shopping',null);
