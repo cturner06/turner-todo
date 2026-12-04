@@ -27,6 +27,8 @@
   URL modes: ?board = wall-screen board (clock, now marker, auto-refresh, F=fullscreen, 1-7=days, T=today)
              ?add   = open the quick-add task sheet (used by the home-screen shortcut and Android share-to)
 
+  Desktop To Do height: fills the left column to match Schedule; Settings → "To Do lines" sets a minimum (Notes stretches to keep columns level).
+
   DESIGN RULE (Chris, Dec 4 2026): keep it as compact as possible — compact is the first choice for every
   layout decision in every family app. One line per entry, chips not rows, actions inline, no spare padding.
 
@@ -359,7 +361,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 30;
+const BUILD = 31;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -593,7 +595,10 @@ function renderDaily(main){
       const gap=parseFloat(getComputedStyle(c1).rowGap||getComputedStyle(c1).gap)||0;
       const kids=[...c1.children]; const others=kids.reduce((a,k)=>a+k.getBoundingClientRect().height,0)+gap*(kids.length-1);
       t.style.flex=''; let avail=H-others; if(avail<252) avail=252;
-      const RH=rowH(); body.style.height=(Math.floor(avail/RH)*RH)+'px';
+      const RH=rowH(); const minLines=Number(appearance().todo_lines)||0; if(minLines&&avail<minLines*RH) avail=minLines*RH;
+      body.style.height=(Math.floor(avail/RH)*RH)+'px';
+      // if To Do pushed the left column taller than the right, stretch the right so Notes fills the gap
+      c2.style.minHeight=''; const h1=c1.getBoundingClientRect().height; if(h1>H+1) c2.style.minHeight=h1+'px';
       if(t._fill) t._fill();
       if(BOARD){ const sec=c2.querySelector('.sched'); const tbl=sec&&sec.querySelector('table');
         if(tbl&&tbl.rows.length>1){ const cs=getComputedStyle(sec); const pad=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom);
@@ -1305,6 +1310,7 @@ async function renderSettings(main){
     <div class="row"><div class="t">Background</div><span class="toggle">${[['sage','Sage'],['sunset','Sunset'],['ocean','Ocean'],['mono','Mono'],['none','None']].map(([k,l])=>`<button data-ap="wash" data-v="${k}" class="${appearance().wash===k?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Accent</div><span class="swatches">${Object.keys(ACCENTS).map(k=>`<button class="swatch ${appearance().accent===k?'on':''}" data-ap="accent" data-v="${k}" title="${k}" style="background:${ACCENTS[k]}"></button>`).join('')}</span></div>
     <div class="row"><div class="t">Title font</div><span class="toggle">${[['script','Script'],['serif','Serif'],['clean','Clean']].map(([k,l])=>`<button data-ap="font" data-v="${k}" class="${appearance().font===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">To Do lines (desktop)</div><span class="toggle">${[['','Auto'],[14,'14'],[18,'18'],[22,'22'],[26,'26'],[30,'30']].map(([k,l])=>`<button data-ap="todo_lines" data-v="${k}" class="${String(appearance().todo_lines||'')===String(k)?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Row spacing</div><span class="toggle">${[['comfy','Comfortable'],['compact','Compact']].map(([k,l])=>`<button data-ap="density" data-v="${k}" class="${appearance().density===k?'on':''}">${l}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Theme</div><span class="toggle">${['light','dark','system'].map(t=>`<button data-th="${t}" class="${(localStorage.getItem('todo_theme')||'system')===t?'on':''}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</span></div>
     <div class="row"><div class="t">Resync app <span class="roll">· build ${BUILD}</span></div><button class="btn sm sec" id="resync">Resync</button></div>
