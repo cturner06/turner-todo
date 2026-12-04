@@ -329,7 +329,8 @@ section.closed>*:not(h2){display:none}
 .kwnotes .row{min-height:30px}
 .kwadd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .kwadd input[type=text],.kwadd input:not([type]){flex:1;min-width:120px}
-.kwadd select{max-width:160px}
+.kwadd select{max-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
+select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .kwkeep{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);margin:0}
 </style>
 </head>
@@ -343,7 +344,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 20;
+const BUILD = 21;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
