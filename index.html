@@ -343,7 +343,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 19;
+const BUILD = 20;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -390,7 +390,7 @@ const S = {
   user:null, view:'daily', date: today(), week:null, settings:null,
   lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
   top:[], events:{}, calendars:null, gconnected:false, links:[],
-  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[]
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[]
 };
 const SECTIONS = {priority:'Top Priority', schedule:'Schedule', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
 const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
@@ -477,17 +477,18 @@ async function loadAll(){
 }
 async function loadDay(){
   const week=weekOf(S.date), d0=week[0], d6=week[6];
-  const [items,meals,water,note,top,links,marks]=await Promise.all([
+  const [items,meals,water,note,top,links,marks,atts]=await Promise.all([
     sb.from('todo_items').select('*').order('sort_order').order('created_at'),
     sb.from('todo_meals').select('*').eq('owner_id',S.user.id).gte('date',d0).lte('date',d6),
     sb.from('todo_water').select('*').eq('owner_id',S.user.id).eq('date',S.date).maybeSingle(),
     sb.from('todo_notes').select('*').eq('owner_id',S.user.id).eq('date',S.date).maybeSingle(),
     sb.from('todo_v_top_priority').select('*'),
     sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id),
-    sb.from('todo_event_marks').select('*').eq('owner_id',S.user.id)
+    sb.from('todo_event_marks').select('*').eq('owner_id',S.user.id),
+    sb.from('todo_attachments').select('*').order('created_at')
   ]);
   for(const r of [items,meals,water,note,top,links]) if(r.error) throw r.error;
-  S.items=items.data; S.meals=meals.data; S.water=water.data; S.note=note.data; S.top=top.data; S.links=links.data; S.marks=marks.error?[]:marks.data;
+  S.items=items.data; S.meals=meals.data; S.water=water.data; S.note=note.data; S.top=top.data; S.links=links.data; S.marks=marks.error?[]:marks.data; S.atts=atts.error?[]:atts.data;
 }
 async function refreshItems(){ const r=await sb.from('todo_items').select('*').order('sort_order').order('created_at'); if(r.error) throw r.error; S.items=r.data;
   const t=await sb.from('todo_v_top_priority').select('*'); if(!t.error) S.top=t.data;
@@ -669,7 +670,7 @@ function fillBlanks(body, list_id, placeholder, rowH, min){
 function dailyTodoList(){ return S.lists.find(l=>l.kind==='todo'&&!l.project_id&&l.owner_id===S.user.id); }
 function itemRow(it,opts={}){
   const since=opts.rollover?sinceLabel(it.created_at,S.date):'';
-  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><div class="box"></div><div class="t">${esc(it.title)}${it.duration_min?`<span class="roll">· ${durLabel(it.duration_min)}</span>`:''}${since?`<span class="roll">· ${since}</span>`:''}</div>
+  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><div class="box"></div><div class="t">${esc(it.title)}${it.duration_min?`<span class="roll">· ${durLabel(it.duration_min)}</span>`:''}${attsOf(it.id).length?`<span class="roll" title="Attachments">📎${attsOf(it.id).length}</span>`:''}${since?`<span class="roll">· ${since}</span>`:''}</div>
     ${it.urgent?'<span class="tag urg">Urgent</span>':it.priority?'<span class="tag pri">Priority</span>':''}${it.source?`<span class="tag src">${esc(it.source)}</span>`:''}<button class="more">⋯</button></div>`);
   row.querySelector('.box').onclick=()=>setItem(it.id,{done:!it.done});
   row.querySelector('.more').onclick=()=>itemMenu(it);
@@ -761,6 +762,8 @@ function itemMenu(it){
     <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
     <label>Duration</label>${durSelect('it-dur',it.duration_min)}
+    <label>Attachments</label><div id="it-atts">${attsOf(it.id).map(a=>`<div class="ing"><a href="#" data-open="${esc(a.id)}" style="flex:1;color:var(--accent)">${esc(a.name)}</a><span style="color:var(--mute);font-size:12px">${fmtSize(a.size)}</span><button data-rm="${esc(a.id)}" title="Remove" style="color:var(--urgent)">×</button></div>`).join('')||'<div class="empty" style="padding:4px 0">None yet.</div>'}</div>
+    <label class="btn sec sm" style="display:inline-flex;cursor:pointer">+ Add file<input type="file" id="it-file" multiple style="display:none"></label>
     <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ b.classList.toggle('on'); });
   sh.querySelector('#it-save').onclick=async()=>{
@@ -768,6 +771,37 @@ function itemMenu(it){
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
+  sh.querySelector('#it-file').onchange=async e=>{ const files=[...e.target.files]; if(!files.length) return; closeSheet(); await uploadAtts(it,files); itemMenu(it); };
+  sh.querySelectorAll('[data-open]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); openAtt(a.dataset.open); });
+  sh.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{ closeSheet(); await removeAtt(b.dataset.rm); itemMenu(it); });
+}
+/* ---- Attachments (private bucket todo-attachments; rows in todo_attachments) ---- */
+const ATT_BUCKET='todo-attachments';
+function attsOf(item_id){ return S.atts.filter(a=>a.item_id===item_id); }
+function fmtSize(n){ n=Number(n)||0; return n>1048576?(n/1048576).toFixed(1)+' MB':n>1024?Math.round(n/1024)+' KB':n+' B'; }
+async function uploadAtts(it,files){
+  for(const f of files){
+    if(f.size>26214400){ toast(f.name+' is over 25 MB'); continue; }
+    if(DEMO){ S.atts.push({id:'a'+Math.random(),item_id:it.id,name:f.name,size:f.size,path:'demo'}); continue; }
+    const safe=f.name.replace(/[^\w.\-() ]+/g,'_'); const path=`${S.user.id}/${it.id}/${crypto.randomUUID()}-${safe}`;
+    const up=await sb.storage.from(ATT_BUCKET).upload(path,f,{contentType:f.type||'application/octet-stream'}); if(up.error){ fail(up.error); continue; }
+    const {data,error}=await sb.from('todo_attachments').insert({item_id:it.id,name:f.name,path,size:f.size,mime:f.type||null}).select().single();
+    if(error){ fail(error); await sb.storage.from(ATT_BUCKET).remove([path]); continue; }
+    S.atts.push(data);
+  }
+  toast(files.length>1?files.length+' files attached':'Attached'); render();
+}
+async function openAtt(id){
+  const a=S.atts.find(x=>x.id===id); if(!a) return;
+  if(DEMO){ toast('Demo: would open '+a.name); return; }
+  const {data,error}=await sb.storage.from(ATT_BUCKET).createSignedUrl(a.path,3600); if(error){ fail(error); return; }
+  window.open(data.signedUrl,'_blank','noopener');
+}
+async function removeAtt(id){
+  const a=S.atts.find(x=>x.id===id); if(!a) return;
+  S.atts=S.atts.filter(x=>x.id!==id); render(); if(DEMO) return;
+  const {error}=await sb.from('todo_attachments').delete().eq('id',id); if(error){ fail(error); return; }
+  await sb.storage.from(ATT_BUCKET).remove([a.path]);
 }
 
 /* ---- Budget row ---- */
