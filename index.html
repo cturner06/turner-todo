@@ -120,7 +120,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0}
 a{color:var(--accent)}
 .hidden{display:none!important}
-.page{padding:12px 14px 40px;max-width:1240px;margin:0 auto}
+.page{padding:12px 14px 40px;max-width:1470px;margin:0 auto}
 
 /* auth */
 .auth{max-width:360px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
@@ -247,7 +247,7 @@ section.closed>*:not(h2){display:none}
 @media (min-width:900px){
   html,body{background:var(--paper)}
   .page{padding:36px 48px 60px}
-  header{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:center;margin-bottom:28px}
+  header{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:center;margin-bottom:28px;width:100%}
   .hdr-top{display:contents}
   .title{font-size:70px;line-height:1;text-align:center}
   .datebox{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
@@ -258,8 +258,9 @@ section.closed>*:not(h2){display:none}
   .days{justify-content:flex-end}
   .days button{flex:0 0 48px;font-size:20px;padding:5px 0;border:0;background:transparent}
   .days button.on{background:var(--on);color:var(--onfg)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:stretch}
-  .col{display:flex;flex-direction:column;gap:24px;min-height:0}
+  .grid{display:grid;grid-template-columns:1fr minmax(0,572px);gap:24px;align-items:stretch}  /* Schedule keeps its 572px; To Do column takes the rest */
+  header{max-width:1144px;margin-left:auto;margin-right:auto}  /* title + date stay at the 1240-page width, centered over the wider body */
+  .col{display:flex;flex-direction:column;gap:24px;min-height:0;min-width:0}
   .col section[data-key=todo]{flex:0 0 auto;display:flex;flex-direction:column}
   .col section[data-key=todo] .body{overflow:hidden}
   .prio-grid .row .t,.shop .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -361,7 +362,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 31;
+const BUILD = 33;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
