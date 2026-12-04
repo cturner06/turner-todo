@@ -343,7 +343,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 18;
+const BUILD = 19;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -628,8 +628,8 @@ function tagsFor(r){
 function secPriority(){
   const sec=h(`<section data-key="priority">${secHead('priority')}<div class="prio-grid"></div></section>`);
   const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
-  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${r.kind==='budget'?`<a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">${esc(r.title)}</a>`:esc(r.title)}</div>${tagsFor(r)}</div>`);
-    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden';
+  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.title)}</div>${tagsFor(r)}</div>`);
+    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='budget') row.querySelector('.box').onclick=()=>budgetDone(true); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden';
     if(r.kind==='budget') row.ondblclick=budgetMenu; return row; };
   if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
   const shown=all.length>cap?all.slice(0,cap-1):all;
@@ -783,24 +783,29 @@ function budgetRow(){
   const b=S.budget[w]; if(!b) return null;
   const late=Number(b.late_count)>0;
   const f=S.settings.budget_flags||{};
-  const row=h(`<div class="row pinned"><div style="width:20px;flex:none"></div><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Budget</a> <span class="roll">· ${b.count} bill${b.count==1?'':'s'}${late?`, <span style="color:var(--urgent)">${b.late_count} late</span>`:''}</span></div>${f.urgent?'<span class="tag urg">Urgent</span>':f.priority?'<span class="tag pri">Priority</span>':''}<span class="count" style="background:var(--accent)">${money(b.amount)}</span><button class="more">⋯</button></div>`);
-  row.querySelector('.count').title=`Through ${b.through}`;
+  const done=f.done_date===S.date;
+  const row=h(`<div class="row pinned ${done?'done':''}"><div class="box"></div><div class="t">${esc(budgetTitle(b))}${late?`<span class="roll" style="color:var(--urgent)">· ${b.late_count} late</span>`:''}</div>${f.urgent?'<span class="tag urg">Urgent</span>':f.priority?'<span class="tag pri">Priority</span>':''}<span class="tag src">Budget</span><button class="more">⋯</button></div>`);
+  row.querySelector('.box').onclick=()=>budgetDone(!done);
   row.querySelector('.more').onclick=budgetMenu;
   return row;
 }
+function budgetTitle(b){ return `Pay bills — ${b.count} bill${b.count==1?'':'s'}, ${money(b.amount)}`; }
+async function budgetDone(v){ const f={...(S.settings.budget_flags||{}),done_date:v?S.date:null}; await saveSettings({budget_flags:f}); render(); }
 function budgetMenu(){
   const f=S.settings.budget_flags||{};
-  const sh=sheet(`<h3>Budget</h3><div style="color:var(--mute);font-size:13px">Shows in Top Priority when flagged.</div>
+  const b=S.budget&&S.budget[S.settings.budget_window||'payday'];
+  const sh=sheet(`<h3>${esc(b?budgetTitle(b):'Budget')}</h3><div style="color:var(--mute);font-size:13px">${b?`Through ${b.through}${Number(b.late_count)>0?` · ${b.late_count} late (${money(b.late_amount)})`:''}. `:''}Flag it to show in Top Priority.</div>
+    <div class="row" style="border:0;padding:10px 0 0"><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Open the Budget app ↗</a></div></div>
     <div class="opt"><span class="t">Priority</span><button class="sw ${f.priority?'on':''}" data-k="priority"></button></div>
     <div class="opt"><span class="t">Urgent</span><button class="sw ${f.urgent?'on':''}" data-k="urgent"></button></div>
-    <div class="actions"><a class="btn sec" href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener">Open Budget</a><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="bf-save">Save</button></div>`);
+    <div class="actions"><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="bf-save">Save</button></div>`);
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
-  sh.querySelector('#bf-save').onclick=async()=>{ const flags={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')}; closeSheet(); await saveSettings({budget_flags:flags}); render(); };
+  sh.querySelector('#bf-save').onclick=async()=>{ const flags={...(S.settings.budget_flags||{}),priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')}; closeSheet(); await saveSettings({budget_flags:flags}); render(); };
 }
 function budgetTopRow(){
-  const w=S.settings.budget_window||'payday'; const f=S.settings.budget_flags||{}; if(w==='off'||!S.budget||!(f.priority||f.urgent)) return null;
+  const w=S.settings.budget_window||'payday'; const f=S.settings.budget_flags||{}; if(w==='off'||!S.budget||!(f.priority||f.urgent)||f.done_date===S.date) return null;
   const b=S.budget[w]; if(!b) return null;
-  return {id:'budget',kind:'budget',title:`Budget — ${b.count} bill${b.count==1?'':'s'}, ${money(b.amount)}${Number(b.late_count)>0?` (${b.late_count} late)`:''}`,urgent:!!f.urgent,priority:!!f.priority,due_date:b.through};
+  return {id:'budget',kind:'budget',title:budgetTitle(b)+(Number(b.late_count)>0?` (${b.late_count} late)`:''),urgent:!!f.urgent,priority:!!f.priority,due_date:b.through};
 }
 
 /* ---- Shopping ---- */
