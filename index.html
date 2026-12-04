@@ -334,8 +334,13 @@ section.closed>*:not(h2){display:none}
   .days button{padding:7px 0;font-size:14px}
 }
 .row.kw .t{font-style:italic}
-.row .grip.rg{margin:0 -6px 0 -8px;opacity:.35}
-@media (hover:hover){ .row .grip.rg{opacity:0} .row:hover .grip.rg{opacity:.6} }
+.row .grip.rg{display:none;margin:0 -6px 0 -8px;opacity:.5}
+section.rmode .row[data-id]:not(.done){cursor:grab;touch-action:none;user-select:none}
+section.rmode .row[data-id]:not(.done) .grip.rg{display:inline-block}
+section.rmode .row[data-id] .box,section.rmode .row[data-id] .more{pointer-events:none;opacity:.35}
+section.rmode .row.blank,section.rmode .row.morerow{display:none}
+.act.pen{font-size:15px;padding:0 6px}
+.act.pen.on{background:var(--on);color:var(--onfg);border-radius:6px}
 .row.drag{opacity:.6;background:var(--blue)}
 .meal input.kwm{font-style:italic;color:var(--mute)}
 .kwnotes{display:flex;flex-direction:column;margin-bottom:6px}
@@ -362,7 +367,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 34;
+const BUILD = 35;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -409,7 +414,7 @@ const S = {
   user:null, view:'daily', date: today(), week:null, settings:null,
   lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
   top:[], events:{}, calendars:null, gconnected:false, links:[],
-  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[]
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[], reorder:{}
 };
 const SECTIONS = {priority:'Top Priority', schedule:'Schedule', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
 const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
@@ -696,12 +701,13 @@ function itemRow(it,opts={}){
     ${it.urgent?'<span class="tag urg">Urgent</span>':it.priority?'<span class="tag pri">Priority</span>':''}${it.source?`<span class="tag src">${esc(it.source)}</span>`:''}<button class="more">⋯</button></div>`);
   row.querySelector('.box').onclick=()=>setItem(it.id,{done:!it.done});
   row.querySelector('.more').onclick=()=>itemMenu(it);
-  if(!it.done) row.querySelector('.grip').onpointerdown=e=>{ e.preventDefault(); startRowDrag(row,e); }; else row.querySelector('.grip').style.visibility='hidden';
+  if(!it.done) row.onpointerdown=e=>{ if(!row.closest('section.rmode')) return; e.preventDefault(); startRowDrag(row,e); }; else row.querySelector('.grip').style.visibility='hidden';
   return row;
 }
 function secTodo(){
   const list=dailyTodoList();
-  const sec=h(`<section data-key="todo">${secHead('todo',`<button class="act" data-add>+ Add</button>`)}<div class="body"></div></section>`);
+  const sec=h(`<section data-key="todo" class="${S.reorder.todo?'rmode':''}">${secHead('todo',`<button class="act pen ${S.reorder.todo?'on':''}" data-pen="todo" title="Reorder">✎</button><button class="act" data-add>+ Add</button>`)}<div class="body"></div></section>`);
+  sec.querySelector('[data-pen]').onclick=()=>{ S.reorder.todo=!S.reorder.todo; render(); };
   const b=sec.querySelector('.body');
   if(list){
     const mine=S.items.filter(i=>i.list_id===list.id);
@@ -797,7 +803,6 @@ function itemMenu(it){
     <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
     <label>Duration</label>${durSelect('it-dur',it.duration_min)}
-    <label>Order</label><div style="display:flex;gap:8px"><button class="btn sec sm" id="it-up">▲ Move up</button><button class="btn sec sm" id="it-down">▼ Move down</button></div>
     <label>Attachments</label><div id="it-atts">${attsOf(it.id).map(a=>`<div class="ing"><a href="#" data-open="${esc(a.id)}" style="flex:1;color:var(--accent)">${esc(a.name)}</a><span style="color:var(--mute);font-size:12px">${fmtSize(a.size)}</span><button data-rm="${esc(a.id)}" title="Remove" style="color:var(--urgent)">×</button></div>`).join('')||'<div class="empty" style="padding:4px 0">None yet.</div>'}</div>
     <label class="btn sec sm" style="display:inline-flex;cursor:pointer">+ Add file<input type="file" id="it-file" multiple style="display:none"></label>
     <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
@@ -807,7 +812,6 @@ function itemMenu(it){
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
-  sh.querySelector('#it-up').onclick=()=>{ closeSheet(); nudgeItem(it,-1); }; sh.querySelector('#it-down').onclick=()=>{ closeSheet(); nudgeItem(it,1); };
   sh.querySelector('#it-file').onchange=async e=>{ const files=[...e.target.files]; if(!files.length) return; closeSheet(); await uploadAtts(it,files); itemMenu(it); };
   sh.querySelectorAll('[data-open]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); openAtt(a.dataset.open); });
   sh.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{ closeSheet(); await removeAtt(b.dataset.rm); itemMenu(it); });
@@ -825,7 +829,7 @@ function nudgeItem(it,dir){
   [ids[i],ids[j]]=[ids[j],ids[i]]; saveOrder(it.list_id,ids);
 }
 function startRowDrag(row,e){
-  const parent=row.parentElement; const grip=e.currentTarget; row.classList.add('drag'); grip.setPointerCapture?.(e.pointerId);
+  const parent=row.parentElement; const grip=row; row.classList.add('drag'); grip.setPointerCapture?.(e.pointerId);
   const sibs=()=>[...parent.querySelectorAll('.row[data-id]:not(.done)')].filter(r=>r!==row);
   const move=ev=>{ for(const r of sibs()){ const b=r.getBoundingClientRect(); const mid=b.top+b.height/2;
       if(ev.clientY<mid&&r.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING){ parent.insertBefore(row,r); break; }
@@ -907,7 +911,8 @@ function budgetTopRow(){
 function secShopping(){
   const lists=S.lists.filter(l=>l.kind==='shopping'&&!l.project_id);
   if(!lists.find(l=>l.id===S.shopTab)) S.shopTab=lists[0]?.id||null;
-  const sec=h(`<section data-key="shopping">${secHead('shopping',`<button class="act" data-new>+ New list</button>`)}<div class="tabs"></div><div class="shop"></div></section>`);
+  const sec=h(`<section data-key="shopping" class="${S.reorder.shopping?'rmode':''}">${secHead('shopping',`<button class="act pen ${S.reorder.shopping?'on':''}" data-pen="shopping" title="Reorder">✎</button><button class="act" data-new>+ New list</button>`)}<div class="tabs"></div><div class="shop"></div></section>`);
+  sec.querySelector('[data-pen]').onclick=()=>{ S.reorder.shopping=!S.reorder.shopping; render(); };
   const tabs=sec.querySelector('.tabs');
   for(const l of lists){ const b=h(`<button class="${l.id===S.shopTab?'on':''}">${esc(l.name)}${l.owner_id!==S.user.id?' ↗':''}</button>`); b.onclick=()=>{ S.shopTab=l.id; render(); }; tabs.appendChild(b); }
   if(lists.length){ const b=h(`<button title="List options">⋯</button>`); b.onclick=()=>listMenu(lists.find(l=>l.id===S.shopTab)); tabs.appendChild(b); }
