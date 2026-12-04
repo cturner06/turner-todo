@@ -27,6 +27,9 @@
   URL modes: ?board = wall-screen board (clock, now marker, auto-refresh, F=fullscreen, 1-7=days, T=today)
              ?add   = open the quick-add task sheet (used by the home-screen shortcut and Android share-to)
 
+  DESIGN RULE (Chris, Dec 4 2026): keep it as compact as possible — compact is the first choice for every
+  layout decision in every family app. One line per entry, chips not rows, actions inline, no spare padding.
+
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
 -->
@@ -292,8 +295,10 @@ section.closed>*:not(h2){display:none}
   .sched td small{color:var(--mute);font-size:12px}
   .sched td .tag{margin-left:auto}
   .mealbox{background:var(--beige);border-radius:12px;padding:12px 20px}
-  .meal{border-top:0;grid-template-columns:96px 1fr;padding:9px 0}
-  .meal .slot{color:var(--ink);font-size:15px}
+  .meal{border-top:0;grid-template-columns:96px 1fr auto;padding:5px 0;align-items:center;gap:0 10px}
+  .meal .slot{color:var(--ink);font-size:15px;padding-top:0}
+  .meal .ops{grid-column:3;white-space:nowrap;gap:10px;font-size:12px}
+  .meal input{padding:2px 0}
   .meal input{background:transparent}
   .weekday{background:transparent;border-top:1px solid #EADFD0;padding-left:0}
   .water{border-top:0;padding:4px 0 8px}
@@ -324,9 +329,17 @@ section.closed>*:not(h2){display:none}
   .days button{padding:7px 0;font-size:14px}
 }
 .row.kw .t{font-style:italic}
+.row .grip.rg{margin:0 -6px 0 -8px;opacity:.35}
+@media (hover:hover){ .row .grip.rg{opacity:0} .row:hover .grip.rg{opacity:.6} }
+.row.drag{opacity:.6;background:var(--blue)}
 .meal input.kwm{font-style:italic;color:var(--mute)}
 .kwnotes{display:flex;flex-direction:column;margin-bottom:6px}
 .kwnotes .row{min-height:30px}
+.kwchips{display:flex;flex-wrap:wrap;gap:8px}
+.kwchip{display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--input);font-size:14px}
+.kwchip .roll{font-size:12px}
+.kwchip .act{color:var(--mute);font-size:16px;line-height:1;padding:0 4px}
+.kwchip .act:hover{color:var(--urgent)}
 .kwadd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
 .kwadd input[type=text],.kwadd input:not([type]){flex:1;min-width:120px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink)}
 .kwadd select{max-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
@@ -344,7 +357,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 24;
+const BUILD = 29;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -671,10 +684,11 @@ function fillBlanks(body, list_id, placeholder, rowH, min){
 function dailyTodoList(){ return S.lists.find(l=>l.kind==='todo'&&!l.project_id&&l.owner_id===S.user.id); }
 function itemRow(it,opts={}){
   const since=opts.rollover?sinceLabel(it.created_at,S.date):'';
-  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><div class="box"></div><div class="t">${esc(it.title)}${it.duration_min?`<span class="roll">· ${durLabel(it.duration_min)}</span>`:''}${attsOf(it.id).length?`<span class="roll" title="Attachments">📎${attsOf(it.id).length}</span>`:''}${since?`<span class="roll">· ${since}</span>`:''}</div>
+  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><span class="grip rg" title="Drag to reorder"></span><div class="box"></div><div class="t">${esc(it.title)}${it.duration_min?`<span class="roll">· ${durLabel(it.duration_min)}</span>`:''}${attsOf(it.id).length?`<span class="roll" title="Attachments">📎${attsOf(it.id).length}</span>`:''}${since?`<span class="roll">· ${since}</span>`:''}</div>
     ${it.urgent?'<span class="tag urg">Urgent</span>':it.priority?'<span class="tag pri">Priority</span>':''}${it.source?`<span class="tag src">${esc(it.source)}</span>`:''}<button class="more">⋯</button></div>`);
   row.querySelector('.box').onclick=()=>setItem(it.id,{done:!it.done});
   row.querySelector('.more').onclick=()=>itemMenu(it);
+  if(!it.done) row.querySelector('.grip').onpointerdown=e=>{ e.preventDefault(); startRowDrag(row,e); }; else row.querySelector('.grip').style.visibility='hidden';
   return row;
 }
 function secTodo(){
@@ -686,7 +700,7 @@ function secTodo(){
     const open=mine.filter(i=>!i.done&&(!i.due_date||i.due_date<=S.date)&&i.created_at.slice(0,10)<=S.date);
     const later=mine.filter(i=>!i.done&&i.due_date&&i.due_date>S.date).sort((a,b)=>a.due_date.localeCompare(b.due_date));
     const doneToday=mine.filter(i=>i.done&&(i.done_at||'').slice(0,10)===S.date);
-    open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority));
+    open.sort(byOrder);
     for(const it of open) b.appendChild(itemRow(it,{rollover:true}));
     for(const r of kwLines('todo')) b.appendChild(r);
     for(const it of later){ const r=itemRow(it); r.querySelector('.t').insertAdjacentHTML('beforeend',`<span class="roll">· due ${it.due_date.slice(5).replace('-','/')}</span>`); b.appendChild(r); }
@@ -742,7 +756,7 @@ function addTaskSheet(list){
   const fillEvs=()=>{ if(!evSel) return; let last=''; evSel.innerHTML=`<option value="">${evs.length?'Pick an event…':'Nothing on the calendar'}</option>`+evs.map((e,i)=>{ const d=evDate(e); const hd=d!==last?`<option disabled>— ${longDate(d).replace(/, \d{4}$/,'')} —</option>`:''; last=d; return hd+`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`; }).join(''); };
   fillEvs();
   if(evSel){
-    evSel.onchange=()=>{ const e=evs[Number(evSel.value)]; if(!e) return; const m=kwMatch(e); title.value=m?m.title:e.title; sh.querySelector('#at-due').value=evDate(e); const d=evDur(e); if(d) sh.querySelector('#at-dur').value=String(DURS.find(x=>x[0]===d)?d:''); };
+    evSel.onchange=()=>{ const e=evs[Number(evSel.value)]; if(!e) return; const m=kwMatch(e); title.value=m?m.title:String(e.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||e.title; sh.querySelector('#at-due').value=evDate(e); const d=evDur(e); if(d) sh.querySelector('#at-dur').value=String(DURS.find(x=>x[0]===d)?d:''); };
     sh.querySelectorAll('#at-range button').forEach(b=>b.onclick=async()=>{ sh.querySelectorAll('#at-range button').forEach(x=>x.classList.toggle('on',x===b)); const n=Number(b.dataset.n);
       if(n===0){ evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)); fillEvs(); return; }
       evSel.innerHTML='<option>Loading…</option>';
@@ -775,6 +789,7 @@ function itemMenu(it){
     <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
     <label>Duration</label>${durSelect('it-dur',it.duration_min)}
+    <label>Order</label><div style="display:flex;gap:8px"><button class="btn sec sm" id="it-up">▲ Move up</button><button class="btn sec sm" id="it-down">▼ Move down</button></div>
     <label>Attachments</label><div id="it-atts">${attsOf(it.id).map(a=>`<div class="ing"><a href="#" data-open="${esc(a.id)}" style="flex:1;color:var(--accent)">${esc(a.name)}</a><span style="color:var(--mute);font-size:12px">${fmtSize(a.size)}</span><button data-rm="${esc(a.id)}" title="Remove" style="color:var(--urgent)">×</button></div>`).join('')||'<div class="empty" style="padding:4px 0">None yet.</div>'}</div>
     <label class="btn sec sm" style="display:inline-flex;cursor:pointer">+ Add file<input type="file" id="it-file" multiple style="display:none"></label>
     <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
@@ -784,9 +799,34 @@ function itemMenu(it){
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
+  sh.querySelector('#it-up').onclick=()=>{ closeSheet(); nudgeItem(it,-1); }; sh.querySelector('#it-down').onclick=()=>{ closeSheet(); nudgeItem(it,1); };
   sh.querySelector('#it-file').onchange=async e=>{ const files=[...e.target.files]; if(!files.length) return; closeSheet(); await uploadAtts(it,files); itemMenu(it); };
   sh.querySelectorAll('[data-open]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); openAtt(a.dataset.open); });
   sh.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{ closeSheet(); await removeAtt(b.dataset.rm); itemMenu(it); });
+}
+/* ---- Reorder: drag the grip, or Move up/down in the menu. Order is saved per list in sort_order. ---- */
+function byOrder(a,b){ return (a.sort_order-b.sort_order)||String(a.created_at).localeCompare(String(b.created_at)); }
+function openOf(list_id){ return S.items.filter(i=>i.list_id===list_id&&!i.done).sort(byOrder); }
+async function saveOrder(list_id,ids){
+  ids.forEach((id,n)=>{ const it=S.items.find(i=>i.id===id); if(it) it.sort_order=n+1; });
+  render(); if(DEMO) return;
+  const r=await Promise.all(ids.map((id,n)=>sb.from('todo_items').update({sort_order:n+1}).eq('id',id))); const bad=r.find(x=>x.error); if(bad) fail(bad.error);
+}
+function nudgeItem(it,dir){
+  const ids=openOf(it.list_id).map(i=>i.id); const i=ids.indexOf(it.id), j=i+dir; if(i<0||j<0||j>=ids.length) return;
+  [ids[i],ids[j]]=[ids[j],ids[i]]; saveOrder(it.list_id,ids);
+}
+function startRowDrag(row,e){
+  const parent=row.parentElement; const grip=e.currentTarget; row.classList.add('drag'); grip.setPointerCapture?.(e.pointerId);
+  const sibs=()=>[...parent.querySelectorAll('.row[data-id]:not(.done)')].filter(r=>r!==row);
+  const move=ev=>{ for(const r of sibs()){ const b=r.getBoundingClientRect(); const mid=b.top+b.height/2;
+      if(ev.clientY<mid&&r.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING){ parent.insertBefore(row,r); break; }
+      if(ev.clientY>mid&&r.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_PRECEDING){ r.after(row); break; } } };
+  const up=()=>{ row.classList.remove('drag'); grip.removeEventListener('pointermove',move); grip.removeEventListener('pointerup',up); grip.removeEventListener('pointercancel',up);
+    const it=S.items.find(i=>i.id===row.dataset.id); if(!it) return;
+    const ids=[...parent.querySelectorAll('.row[data-id]:not(.done)')].map(r=>r.dataset.id).filter(id=>S.items.find(i=>i.id===id&&i.list_id===it.list_id));
+    const cur=openOf(it.list_id).map(i=>i.id); if(ids.join()!==cur.join()) saveOrder(it.list_id,ids); };
+  grip.addEventListener('pointermove',move); grip.addEventListener('pointerup',up); grip.addEventListener('pointercancel',up);
 }
 /* ---- Attachments (private bucket todo-attachments; rows in todo_attachments) ---- */
 const ATT_BUCKET='todo-attachments';
@@ -867,7 +907,7 @@ function secShopping(){
   const cur=lists.find(l=>l.id===S.shopTab);
   if(cur){
     const mine=S.items.filter(i=>i.list_id===cur.id); const open=mine.filter(i=>!i.done), done=mine.filter(i=>i.done);
-    open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority));
+    open.sort(byOrder);
     for(const r of kwShoppingRows(cur.id)) body.appendChild(r);
     for(const it of open) body.appendChild(itemRow(it));
     for(const it of done.slice(0,10)) body.appendChild(itemRow(it));
@@ -1095,7 +1135,7 @@ function secSchedule(){
   const tbl=h(`<table><tr><th>time</th><th>activity</th></tr></table>`);
   const allday=evs.filter(e=>e.all_day); if(allday.length){ const tr=h(`<tr><td>all day</td><td></td></tr>`); for(const ev of allday) tr.lastElementChild.appendChild(evInline(ev)); tbl.appendChild(tr); }
   const nowH=new Date().getHours(); const isToday=S.date===today();
-  const startH=(BOARD&&isToday)?Math.min(Math.max(6,nowH-1),16):6;
+  const startH=6;
   for(let hr=startH;hr<=21;hr++){
     const tr=h(`<tr class="${isToday&&hr===nowH?'now':(isToday&&hr<nowH?'past':'')}"><td>${hr%12||12}:00 ${hr<12?'AM':'PM'}</td><td></td></tr>`);
     for(const ev of evs.filter(e=>!e.all_day&&new Date(e.start).getHours()===hr)) tr.lastElementChild.appendChild(evInline(ev));
@@ -1312,7 +1352,7 @@ async function renderSettings(main){
 /* ---- Settings: Keywords ---- */
 const KW_TARGETS={todo:'To Do List',priority:'Top Priority',meal:'Meal Plan',shopping:'Shopping List',notes:'Notes'};
 function keywordsSection(){
-  const sec=h(`<section><h2><span class="lbl">Keywords</span></h2><div class="empty" style="padding:0 0 8px">A calendar event whose title starts with a keyword also shows in that section — "Task - Meet about SNC" puts "Meet about SNC" on the To Do List. For a shopping list, the items go one per line in the event's description.</div><div class="body"></div>
+  const sec=h(`<section><h2><span class="lbl">Keywords</span></h2><div class="empty" style="padding:0 0 8px">A calendar event whose title starts with a keyword also shows in that section — "Task - Meet about SNC" puts "Meet about SNC" on the To Do List. For a shopping list, the items go one per line in the event's description.</div><div class="body kwchips"></div>
     <div class="kwadd"><input id="kw-kw" placeholder="Keyword"><select id="kw-t">${Object.entries(KW_TARGETS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
       <select id="kw-slot" style="display:none">${['breakfast','lunch','dinner'].map(x=>`<option value="${x}">${x}</option>`).join('')}</select>
       <select id="kw-list" style="display:none">${S.lists.filter(l=>l.kind==='shopping'&&!l.project_id).map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select>
@@ -1322,7 +1362,7 @@ function keywordsSection(){
   if(!rules.length) b.appendChild(h('<div class="empty">No keywords yet.</div>'));
   rules.forEach((r,i)=>{
     const where=KW_TARGETS[r.target]+(r.target==='meal'?` · ${r.slot||'dinner'}`:r.target==='shopping'?` · ${esc(S.lists.find(l=>l.id===r.list_id)?.name||'?')}`:'');
-    const row=h(`<div class="row"><div class="t"><b>${esc(r.kw)}</b> <span class="roll">→ ${where}${r.keep===false?' · moved out of Schedule':''}</span></div><button class="act" style="color:var(--urgent)">Remove</button></div>`);
+    const row=h(`<span class="kwchip" title="${r.keep===false?'Moved out of Schedule':'Also stays in Schedule'}"><b>${esc(r.kw)}</b><span class="roll">→ ${where}</span><button class="act" title="Remove">×</button></span>`);
     row.querySelector('.act').onclick=async()=>{ const next=rules.filter((_,j)=>j!==i); await saveSettings({keywords:next}); render(); };
     b.appendChild(row);
   });
