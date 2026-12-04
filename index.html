@@ -362,7 +362,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 33;
+const BUILD = 34;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -1467,7 +1467,13 @@ async function resync(){
 }
 setTimeout(()=>checkForUpdate(),4000);
 setInterval(()=>checkForUpdate(),10*60*1000);
-document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') checkForUpdate(); });
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='visible') return; checkForUpdate(); refreshOnReturn(); });
+window.addEventListener('focus',refreshOnReturn);
+let lastRefresh=0;
+async function refreshOnReturn(){ // coming back to the tab/app: pull fresh numbers (Budget line, tasks, calendar) — at most once a minute
+  if(!S.user||DEMO||Date.now()-lastRefresh<60000) return; lastRefresh=Date.now();
+  try{ await loadDay(); }catch{} loadBudget(); if(S.gconnected) loadEvents(S.date,true); render();
+}
 
 /* ---------------- board timers, keys, quick add ---------------- */
 if(BOARD){
