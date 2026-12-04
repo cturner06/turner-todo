@@ -328,7 +328,7 @@ section.closed>*:not(h2){display:none}
 .kwnotes{display:flex;flex-direction:column;margin-bottom:6px}
 .kwnotes .row{min-height:30px}
 .kwadd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
-.kwadd input[type=text],.kwadd input:not([type]){flex:1;min-width:120px}
+.kwadd input[type=text],.kwadd input:not([type]){flex:1;min-width:120px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink)}
 .kwadd select{max-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
 select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .kwkeep{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);margin:0}
@@ -344,7 +344,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 21;
+const BUILD = 24;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -684,7 +684,7 @@ function secTodo(){
   if(list){
     const mine=S.items.filter(i=>i.list_id===list.id);
     const open=mine.filter(i=>!i.done&&(!i.due_date||i.due_date<=S.date)&&i.created_at.slice(0,10)<=S.date);
-    const later=mine.filter(i=>!i.done&&i.due_date&&i.due_date>S.date&&i.due_date<=addDays(S.date,7));
+    const later=mine.filter(i=>!i.done&&i.due_date&&i.due_date>S.date).sort((a,b)=>a.due_date.localeCompare(b.due_date));
     const doneToday=mine.filter(i=>i.done&&(i.done_at||'').slice(0,10)===S.date);
     open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority));
     for(const it of open) b.appendChild(itemRow(it,{rollover:true}));
@@ -727,17 +727,29 @@ function durLabel(n){ n=Number(n)||0; const f=DURS.find(d=>d[0]===n); if(f) retu
 function durSelect(id,val){ return `<select id="${id}">${DURS.map(([v,l])=>`<option value="${v}" ${String(v)===String(val||'')?'selected':''}>${l}</option>`).join('')}</select>`; }
 function addTaskSheet(list){
   if(!list){ toast('No To Do list yet'); return; }
-  const evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
+  let evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
   const evDur=e=>e.all_day?null:Math.round((new Date(e.end)-new Date(e.start))/60000)||null;
+  const evDate=e=>String(e.start).slice(0,10);
   const sh=sheet(`<h3>Add a task</h3>
-    ${evs.length?`<label>From today's calendar</label><select id="at-ev"><option value="">Pick an event…</option>${evs.map((e,i)=>`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`).join('')}</select>`:''}
+    ${S.gconnected?`<label style="display:flex;align-items:center;gap:10px">From calendar <span class="toggle" id="at-range">${[[0,'Today'],[7,'7 days'],[30,'30 days']].map(([n,l])=>`<button data-n="${n}" class="${n===0?'on':''}">${l}</button>`).join('')}</span></label><select id="at-ev"></select>`:''}
     <label>Task</label><input type="text" id="at-title" placeholder="What needs doing?">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due date</label><input type="date" id="at-due" value="${S.date}"></div><div><label>Duration</label>${durSelect('at-dur','')}</div></div>
     <div class="opt"><span class="t">Priority</span><button class="sw" data-k="priority"></button></div>
     <div class="opt"><span class="t">Urgent</span><button class="sw" data-k="urgent"></button></div>
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="at-save">Add</button></div>`);
   const title=sh.querySelector('#at-title'); setTimeout(()=>title.focus(),50);
-  const evSel=sh.querySelector('#at-ev'); if(evSel) evSel.onchange=()=>{ const e=evs[Number(evSel.value)]; if(!e) return; const m=kwMatch(e); title.value=m?m.title:e.title; sh.querySelector('#at-due').value=S.date; const d=evDur(e); if(d) sh.querySelector('#at-dur').value=String(DURS.find(x=>x[0]===d)?d:''); };
+  const evSel=sh.querySelector('#at-ev');
+  const fillEvs=()=>{ if(!evSel) return; let last=''; evSel.innerHTML=`<option value="">${evs.length?'Pick an event…':'Nothing on the calendar'}</option>`+evs.map((e,i)=>{ const d=evDate(e); const hd=d!==last?`<option disabled>— ${longDate(d).replace(/, \d{4}$/,'')} —</option>`:''; last=d; return hd+`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`; }).join(''); };
+  fillEvs();
+  if(evSel){
+    evSel.onchange=()=>{ const e=evs[Number(evSel.value)]; if(!e) return; const m=kwMatch(e); title.value=m?m.title:e.title; sh.querySelector('#at-due').value=evDate(e); const d=evDur(e); if(d) sh.querySelector('#at-dur').value=String(DURS.find(x=>x[0]===d)?d:''); };
+    sh.querySelectorAll('#at-range button').forEach(b=>b.onclick=async()=>{ sh.querySelectorAll('#at-range button').forEach(x=>x.classList.toggle('on',x===b)); const n=Number(b.dataset.n);
+      if(n===0){ evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)); fillEvs(); return; }
+      evSel.innerHTML='<option>Loading…</option>';
+      try{ const d=DEMO?{events:demoRangeEvents(n)}:await fn('todo-google',{action:'events',time_min:fromIso(S.date).toISOString(),time_max:fromIso(addDays(S.date,n+1)).toISOString(),time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+        evs=(d.events||[]).filter(e=>!hiddenCals().includes(e.calendar_id)).sort((a,b)=>String(a.start).localeCompare(String(b.start))); }catch(e){ fail(e); evs=[]; }
+      fillEvs(); });
+  }
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
   const save=async()=>{ const t=title.value.trim(); if(!t){ title.focus(); return; }
     const extra={due_date:sh.querySelector('#at-due').value||null,duration_min:Number(sh.querySelector('#at-dur').value)||null,priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')};
@@ -891,8 +903,9 @@ function listMenu(l){
 /* ---- Meals ---- */
 function groList(){ return S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id&&/^gro/i.test(l.name))||S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id); }
 function secMeals(){
-  const sec=h(`<section data-key="meals">${secHead('meals',`<span class="toggle"><button data-mv="day" class="${S.mealView==='day'?'on':''}">Today</button><button data-mv="week" class="${S.mealView==='week'?'on':''}">Week</button></span>`)}<div class="mealbox"></div></section>`);
+  const sec=h(`<section data-key="meals">${secHead('meals',`<button class="act" data-addmeal>+ Add</button><span class="toggle"><button data-mv="day" class="${S.mealView==='day'?'on':''}">Today</button><button data-mv="week" class="${S.mealView==='week'?'on':''}">Week</button></span>`)}<div class="mealbox"></div></section>`);
   sec.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{ S.mealView=b.dataset.mv; saveSettings({meal_view:S.mealView}); render(); });
+  sec.querySelector('[data-addmeal]').onclick=()=>mealSheet();
   const box=sec.querySelector('.mealbox');
   if(!isMobile()) box.appendChild(waterRow());
   const days=S.mealView==='week'?weekOf(S.date):[S.date];
@@ -911,8 +924,6 @@ function secMeals(){
         const rb=h(`<button>${m.recipe?'Recipe ✓':'Recipe'}</button>`); rb.onclick=()=>showRecipe(m); ops.appendChild(rb);
         const ab=h(`<button>Add to list${m.recipe?` (${(m.recipe.ingredients||[]).length})`:''}</button>`); ab.onclick=()=>addToGro(m); ops.appendChild(ab);
         const eb=h(`<button class="m">Change</button>`); eb.onclick=()=>{ inp.focus(); inp.select(); }; ops.appendChild(eb);
-      } else {
-        const ab=h(`<button>+ Add meal</button>`); ab.onclick=()=>mealSheet(d,slot); ops.appendChild(ab);
       }
       box.appendChild(row);
     }
@@ -940,11 +951,17 @@ async function showRecipe(m){
   sh.querySelector('#rc-redo').onclick=async()=>{ closeSheet(); m.recipe=null; render(); showRecipe(m); };
 }
 
-function mealSheet(date,slot){
-  const sh=sheet(`<h3>${slot[0].toUpperCase()+slot.slice(1)} · ${longDate(date)}</h3><label>What's for ${slot}?</label><input type="text" id="ms-title" placeholder="e.g. Chicken fajitas">
+function mealSheet(){
+  const SLOTS=['breakfast','lunch','dinner'];
+  const days=S.mealView==='week'?weekOf(S.date):[S.date];
+  const firstEmpty=SLOTS.find(sl=>!S.meals.find(x=>x.date===S.date&&x.slot===sl))||'dinner';
+  const sh=sheet(`<h3>Add a meal</h3>
+    <div style="display:grid;grid-template-columns:${days.length>1?'1fr 1fr':'1fr'};gap:10px">${days.length>1?`<div><label>Day</label><select id="ms-day">${days.map(d=>`<option value="${d}" ${d===S.date?'selected':''}>${longDate(d).replace(/, \d{4}$/,'')}</option>`).join('')}</select></div>`:''}
+    <div><label>Which meal</label><select id="ms-slot">${SLOTS.map(sl=>`<option value="${sl}" ${sl===firstEmpty?'selected':''}>${sl[0].toUpperCase()+sl.slice(1)}</option>`).join('')}</select></div></div>
+    <label>What's on the menu?</label><input type="text" id="ms-title" placeholder="e.g. Chicken fajitas">
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn sec" id="ms-recipe">Save + look up recipe</button><button class="btn" id="ms-save">Save</button></div>`);
   const inp=sh.querySelector('#ms-title'); setTimeout(()=>inp.focus(),50);
-  const go=async(lookup)=>{ const t=inp.value.trim(); if(!t){ inp.focus(); return; } closeSheet(); await saveMeal(date,slot,t); if(lookup){ const m=S.meals.find(x=>x.date===date&&x.slot===slot); if(m) showRecipe(m); } };
+  const go=async(lookup)=>{ const t=inp.value.trim(); if(!t){ inp.focus(); return; } const date=sh.querySelector('#ms-day')?.value||S.date, slot=sh.querySelector('#ms-slot').value; closeSheet(); await saveMeal(date,slot,t); if(lookup){ const m=S.meals.find(x=>x.date===date&&x.slot===slot); if(m) showRecipe(m); } };
   sh.querySelector('#ms-save').onclick=()=>go(false); sh.querySelector('#ms-recipe').onclick=()=>go(true); inp.onkeydown=e=>{ if(e.key==='Enter') go(false); };
 }
 async function pickShoppingList(){ // returns a list (may create one)
@@ -1356,6 +1373,7 @@ function sheet(inner){
 function closeSheet(){ document.querySelectorAll('.overlay').forEach(o=>o.remove()); }
 
 /* ---------------- demo data (?demo=1) ---------------- */
+function demoRangeEvents(n){ const out=[...(S.events[S.date]||[])]; for(let i=1;i<=n;i+=3){ const d=addDays(S.date,i); out.push({id:'r'+i,calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:i%2?'Task - Renew tag for the truck':'Parent night at school',start:d+'T17:00:00',end:d+'T18:00:00'}); } return out; }
 function demoState(){
   const me='demo'; const d=S.date; const td=l=>({id:l,owner_id:me});
   S.settings={meal_view:'day',section_layout:DEFAULT_LAYOUT,keywords:[{kw:'Task',target:'todo',keep:false},{kw:'Gro',target:'shopping',list_id:'L2',keep:true},{kw:'Dinner',target:'meal',slot:'dinner',keep:true},{kw:'Note',target:'notes',keep:false},{kw:'Priority',target:'priority',keep:true}]};
