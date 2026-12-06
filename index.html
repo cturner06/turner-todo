@@ -29,6 +29,11 @@
 
   Desktop To Do height: fills the left column to match Schedule; Settings → "To Do lines" sets a minimum (Notes stretches to keep columns level).
 
+  SIGN-IN & ACCESS (build 38): follows "09 Standard – Sign-in & Access" (Drive: Turner Personal Platform → Platform).
+  tp-auth cookie shared across family apps; Continue with Google / email+password / Create an account / Forgot password;
+  after sign-in call todo_gate() → waiting screen (Start a blank planner / Check again / Sign out) when false;
+  never a blank page, never an auto sign-out (cookie is shared); Sign out = scope 'local', Sign out everywhere = 'global'.
+
   DESIGN RULE (Chris, Dec 4 2026): keep it as compact as possible — compact is the first choice for every
   layout decision in every family app. One line per entry, chips not rows, actions inline, no spare padding.
 
@@ -367,7 +372,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 35;
+const BUILD = 39;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -446,6 +451,7 @@ function sinceLabel(created, sel){ const c=created.slice(0,10); if(c>=sel) retur
 
 /* ---------------- auth ---------------- */
 async function boot(){
+  if(location.hash.includes('access_token=')) history.replaceState(null,'',location.pathname+location.search);
   if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); handleQuickAddParam(); return; }
   const {data:{session}}=await sb.auth.getSession();
   if(!session){ renderAuth(); return; }
@@ -455,10 +461,16 @@ async function boot(){
 function renderAuth(msg){
   document.getElementById('app').innerHTML=`<div class="auth"><h1>Daily Planner</h1>
     <input id="em" type="email" placeholder="Email" autocomplete="username">
-    <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+    <input id="pw" type="password" placeholder="Password (8+ for a new account)" autocomplete="current-password">
     <div class="err" id="aerr">${esc(msg||'')}</div>
     <button class="btn" id="go" style="width:100%">Sign in</button>
-    <div style="text-align:center;margin-top:12px"><button id="forgot" style="color:var(--accent);font-size:13px">Forgot password?</button></div></div>`;
+    <button class="btn sec" id="google" style="width:100%;margin-top:8px">Continue with Google</button>
+    <div style="display:flex;justify-content:space-between;margin-top:12px"><button id="signup" style="color:var(--accent);font-size:13px">Create an account</button><button id="forgot" style="color:var(--accent);font-size:13px">Forgot password?</button></div></div>`;
+  document.getElementById('google').onclick=async()=>{ const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/'}}); if(error) document.getElementById('aerr').textContent=error.message; };
+  document.getElementById('signup').onclick=async()=>{ const em=document.getElementById('em').value.trim(), pw=document.getElementById('pw').value, er=document.getElementById('aerr');
+    if(!em||pw.length<8){ er.textContent='Type your email and a password of 8+ characters, then tap Create an account.'; return; }
+    const {data,error}=await sb.auth.signUp({email:em,password:pw,options:{emailRedirectTo:location.origin+'/'}}); if(error){ er.textContent=error.message; return; }
+    if(data.session){ S.user=data.user; await afterLogin(); } else er.textContent='Check your email to confirm the account, then sign in.'; };
   document.getElementById('forgot').onclick=async()=>{ const em=document.getElementById('em').value.trim(); if(!em){ document.getElementById('aerr').textContent='Type your email first.'; return; }
     const {error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname}); document.getElementById('aerr').textContent=error?error.message:'Check your email for the reset link.'; };
   const go=async()=>{ const em=document.getElementById('em').value.trim(), pw=document.getElementById('pw').value;
@@ -468,18 +480,33 @@ function renderAuth(msg){
   document.getElementById('go').onclick=go;
   document.getElementById('pw').onkeydown=e=>{ if(e.key==='Enter') go(); };
 }
+/* 09 Standard – Sign-in & Access: gate first, waiting screen for uninvited accounts, never a blank page, never an auto sign-out. */
 async function afterLogin(){
   try{
     const {data:{session}}=await sb.auth.getSession();
     if(!session){ renderAuth('Sign-in did not stick — try again.'); return; }
-    const ok=await rpc('core_has_access',{p_app:'todo'});
-    if(!ok){ await sb.auth.signOut(); renderAuth('No access to To-Do — ask Chris'); return; }
-    await rpc('todo_bootstrap');
+    S.user=session.user;
+    const gate=await rpc('todo_gate');
+    if(!gate){ renderWaiting(); return; }
+    const invited=await rpc('core_has_access',{p_app:'todo'});
+    if(invited) await rpc('todo_bootstrap');           // invited: normal first-run setup
     await handleGoogleReturn();
     await loadAll();
+    if(!S.lists.length&&!S.projects.length){ renderWaiting(); return; }   // gate passed but nothing to show yet
     renderApp();
     handleQuickAddParam();
-  }catch(e){ fail(e); }
+  }catch(e){ console.error(e); renderWaiting('Could not load Daily Planner: '+(e?.message||e)); }
+}
+function renderWaiting(err){
+  const em=S.user?.email||'';
+  document.getElementById('app').innerHTML=`<div class="auth"><h1>Daily Planner</h1>
+    <div style="color:var(--mute);font-size:13px;margin-bottom:10px">Signed in as ${esc(em)}.</div>
+    ${err?`<div class="err" style="margin-bottom:10px">${esc(err)}</div>`:`<div style="font-size:14px;line-height:1.45;margin-bottom:14px">Your account is ready. Start a blank planner of your own, or wait for someone to share with you and tap Check again.</div>`}
+    ${err?`<button class="btn" id="w-again" style="width:100%">Try again</button>`:`<button class="btn" id="w-start" style="width:100%">Start a blank planner</button><button class="btn sec" id="w-again" style="width:100%;margin-top:8px">Check again</button>`}
+    <button class="btn sec" id="w-out" style="width:100%;margin-top:8px">Sign out</button></div>`;
+  const st=document.getElementById('w-start'); if(st) st.onclick=async()=>{ st.disabled=true; try{ await rpc('todo_start_blank'); location.reload(); }catch(e){ st.disabled=false; toast(e.message||String(e)); } };
+  document.getElementById('w-again').onclick=()=>afterLogin();
+  document.getElementById('w-out').onclick=async()=>{ await sb.auth.signOut({scope:'local'}); location.reload(); };
 }
 
 /* ---------------- data ---------------- */
@@ -1299,7 +1326,17 @@ function shareSheet(type,id,name){
   const sh=sheet(`<h3>Share ${esc(name)}</h3><label>Their email (must already have a login)</label><input type="email" id="se" placeholder="name@example.com">
     <label>Access</label><select id="sr"><option value="view">Can view</option><option value="edit" selected>Can edit</option></select>
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="sok">Share</button></div>`);
-  sh.querySelector('#sok').onclick=async()=>{ const email=sh.querySelector('#se').value.trim(), role=sh.querySelector('#sr').value; if(!email) return; closeSheet(); if(DEMO){ toast('Shared (demo)'); return; } try{ await rpc('todo_share',{p_type:type,p_id:id,p_email:email,p_role:role}); toast('Shared with '+email); render(); }catch(e){ fail(e); } };
+  sh.querySelector('#sok').onclick=async()=>{ const email=sh.querySelector('#se').value.trim(), role=sh.querySelector('#sr').value; if(!email) return; closeSheet(); if(DEMO){ toast('Shared (demo)'); return; } try{ await rpc('todo_share',{p_type:type,p_id:id,p_email:email,p_role:role}); toast('Shared with '+email); render(); if(type==='project') budgetShareCheck(name,email,role); }catch(e){ fail(e); } };
+}
+/* After sharing a project: make sure its Budget (same name) is shared with the same person — create it if there isn't one.
+   Goes through Budget's own functions (bud_project_budget_status / bud_project_budget_share); if Budget hasn't added them yet, this quietly does nothing. */
+async function budgetShareCheck(name,email,role){
+  let st; try{ st=await rpc('bud_project_budget_status',{p_name:name,p_email:email}); }catch(e){ console.warn('budget check unavailable',e.message); return; }
+  if(!st||st.shared) return;
+  const msg=st.exists?`Budget "${esc(name)}" isn't shared with ${esc(email)}.`:`There's no budget for "${esc(name)}" yet.`;
+  const sh=sheet(`<h3>Budget too?</h3><div style="font-size:14px;line-height:1.45;margin-bottom:12px">${msg}</div>
+    <div class="actions"><button class="btn sec" data-close>Skip</button><button class="btn" id="bs-go">${st.exists?'Share the budget':'Create it and share'}</button></div>`);
+  sh.querySelector('#bs-go').onclick=async()=>{ closeSheet(); try{ await rpc('bud_project_budget_share',{p_name:name,p_email:email,p_role:role,p_create:!st.exists}); toast(st.exists?'Budget shared with '+email:'Budget created and shared with '+email); }catch(e){ fail(e); } };
 }
 async function unshare(id){ if(DEMO) return; const {error}=await sb.from('todo_shares').delete().eq('id',id); if(error) fail(error); render(); }
 
@@ -1336,7 +1373,7 @@ async function renderSettings(main){
   sec.querySelector('#board').onclick=()=>{ location.search='?board'; };
   sec.querySelector('#inst').onclick=installSheet;
   sec.querySelector('#lay').onclick=()=>{ saveSettings({section_layout:DEFAULT_LAYOUT}); toast('Layout reset'); };
-  sec.querySelector('#out').onclick=async()=>{ await sb.auth.signOut(); location.reload(); };
+  sec.querySelector('#out').onclick=async()=>{ await sb.auth.signOut({scope:'local'}); location.reload(); };
   sec.querySelector('#outall').onclick=async()=>{ if(!confirm('Sign out on every device and app?')) return; await sb.auth.signOut({scope:'global'}); location.reload(); };
   sec.querySelector('#chpw').onclick=()=>changePasswordSheet(false);
   main.appendChild(sec);
