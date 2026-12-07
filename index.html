@@ -372,7 +372,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 41;
+const BUILD = 42;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -790,6 +790,7 @@ function addTaskSheet(list,preset={}){
     ${S.gconnected?`<label style="display:flex;align-items:center;gap:10px">From calendar <span class="toggle" id="at-range">${[[0,'Today'],[7,'7 days'],[30,'30 days']].map(([n,l])=>`<button data-n="${n}" class="${n===0?'on':''}">${l}</button>`).join('')}</span></label><select id="at-ev"></select>`:''}
     <label>Task</label><input type="text" id="at-title" placeholder="What needs doing?">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due date</label><input type="date" id="at-due" value="${S.date}"></div><div><label>Duration</label>${durSelect('at-dur','')}</div></div>
+    <label>Project</label>${projectSelect('at-proj',list.project_id||'')}
     <div class="opt"><span class="t">Priority</span><button class="sw ${preset.priority?'on':''}" data-k="priority"></button></div>
     <div class="opt"><span class="t">Urgent</span><button class="sw ${preset.urgent?'on':''}" data-k="urgent"></button></div>
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="at-save">Add</button></div>`);
@@ -809,10 +810,13 @@ function addTaskSheet(list,preset={}){
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
   const save=async()=>{ const t=title.value.trim(); if(!t){ title.focus(); return; }
     const extra={due_date:sh.querySelector('#at-due').value||null,duration_min:Number(sh.querySelector('#at-dur').value)||null,priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')};
-    closeSheet(); await addItem(list.id,t,extra); };
+    const pl=projectTodoList(sh.querySelector('#at-proj').value||null)||list;
+    closeSheet(); await addItem(pl.id,t,extra); };
   sh.querySelector('#at-save').onclick=save; title.onkeydown=e=>{ if(e.key==='Enter') save(); };
 }
 
+function projectTodoList(project_id){ return S.lists.find(l=>l.kind==='todo'&&(project_id?l.project_id===project_id:!l.project_id)); }
+function projectSelect(id,cur){ return `<select id="${id}"><option value="">— Daily To Do —</option>${S.projects.map(p=>`<option value="${p.id}" ${cur===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`; }
 async function addItem(list_id,title,extra={}){
   if(DEMO){ S.items.push({id:'d'+Math.random(),list_id,title,done:false,created_at:S.date+'T12:00:00',...extra}); render(); return; }
   const {error}=await sb.from('todo_items').insert({list_id,title,...extra}); if(error){ fail(error); return; } await refreshItems();
@@ -831,12 +835,14 @@ function itemMenu(it){
     <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
     <label>Duration</label>${durSelect('it-dur',it.duration_min)}
+    <label>Project</label>${projectSelect('it-proj',S.lists.find(l=>l.id===it.list_id)?.project_id||'')}
     <label>Attachments</label><div id="it-atts">${attsOf(it.id).map(a=>`<div class="ing"><a href="#" data-open="${esc(a.id)}" style="flex:1;color:var(--accent)">${esc(a.name)}</a><span style="color:var(--mute);font-size:12px">${fmtSize(a.size)}</span><button data-rm="${esc(a.id)}" title="Remove" style="color:var(--urgent)">×</button></div>`).join('')||'<div class="empty" style="padding:4px 0">None yet.</div>'}</div>
     <label class="btn sec sm" style="display:inline-flex;cursor:pointer">+ Add file<input type="file" id="it-file" multiple style="display:none"></label>
     <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ b.classList.toggle('on'); });
   sh.querySelector('#it-save').onclick=async()=>{
     const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),title:sh.querySelector('#it-title').value.trim()||it.title,due_date:sh.querySelector('#it-due').value||null,duration_min:Number(sh.querySelector('#it-dur').value)||null};
+    const pl=projectTodoList(sh.querySelector('#it-proj').value||null); if(pl&&pl.id!==it.list_id) patch.list_id=pl.id;
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
@@ -1200,6 +1206,34 @@ async function calendarDone(r){
   S.top=S.top.filter(x=>x!==r); S.links=S.links.filter(l=>l.id!==r.id&&l.google_event_id!==r.id); render(); if(DEMO) return;
   const {error}=await sb.from('todo_calendar_links').delete().eq('id',r.id); if(error) fail(error);
 }
+function linkMenu(l){
+  const sh=sheet(`<h3>${esc(l.title)}</h3><div class="opt"><span class="t">Priority</span><button class="sw ${l.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${l.urgent?'on':''}" data-k="urgent"></button></div>
+    <div class="actions"><button class="btn sec" id="lk-rm" style="color:var(--urgent)">Remove from project</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="lk-save">Save</button></div>`);
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  sh.querySelector('#lk-save').onclick=async()=>{ const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')}; closeSheet(); Object.assign(l,patch); render(); if(DEMO) return; const {error}=await sb.from('todo_calendar_links').update(patch).eq('id',l.id); if(error) fail(error); else await refreshLinks(); };
+  sh.querySelector('#lk-rm').onclick=async()=>{ closeSheet(); S.links=S.links.filter(x=>x!==l); render(); if(DEMO) return; const {error}=await sb.from('todo_calendar_links').delete().eq('id',l.id); if(error) fail(error); else await refreshLinks(); };
+}
+async function refreshLinks(){ const l=await sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id); if(!l.error) S.links=l.data; const t=await sb.from('todo_v_top_priority').select('*'); if(!t.error) S.top=t.data; render(); }
+async function addEventToProject(p){
+  if(!S.gconnected){ toast('Connect Google Calendar in Settings first'); return; }
+  const sh=sheet(`<h3>Add a calendar event to ${esc(p.name)}</h3><label style="display:flex;align-items:center;gap:10px">Look ahead <span class="toggle" id="ap-range">${[[7,'7 days'],[30,'30 days'],[90,'90 days']].map(([n,l],i)=>`<button data-n="${n}" class="${i===1?'on':''}">${l}</button>`).join('')}</span></label>
+    <select id="ap-ev"><option>Loading…</option></select>
+    <div class="opt"><span class="t">Priority</span><button class="sw" data-k="priority"></button></div>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="ap-ok">Add</button></div>`);
+  let evs=[]; const sel=sh.querySelector('#ap-ev');
+  const load=async n=>{ sel.innerHTML='<option>Loading…</option>';
+    try{ const d=DEMO?{events:demoRangeEvents(n)}:await fn('todo-google',{action:'events',time_min:fromIso(S.date).toISOString(),time_max:fromIso(addDays(S.date,n+1)).toISOString(),time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+      evs=(d.events||[]).filter(e=>!hiddenCals().includes(e.calendar_id)).sort((a,b)=>String(a.start).localeCompare(String(b.start))); }catch(e){ fail(e); evs=[]; }
+    let last=''; sel.innerHTML=`<option value="">${evs.length?'Pick an event…':'Nothing on the calendar'}</option>`+evs.map((e,i)=>{ const d=String(e.start).slice(0,10); const hd=d!==last?`<option disabled>— ${longDate(d).replace(/, \d{4}$/,'')} —</option>`:''; last=d; return hd+`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`; }).join(''); };
+  sh.querySelectorAll('#ap-range button').forEach(b=>b.onclick=()=>{ sh.querySelectorAll('#ap-range button').forEach(x=>x.classList.toggle('on',x===b)); load(Number(b.dataset.n)); });
+  sh.querySelector('.sw').onclick=e=>e.currentTarget.classList.toggle('on');
+  load(30);
+  sh.querySelector('#ap-ok').onclick=async()=>{ const ev=evs[Number(sel.value)]; if(!ev) return; const priority=sh.querySelector('.sw').classList.contains('on'); closeSheet();
+    const rec={owner_id:S.user.id,calendar_id:ev.calendar_id,google_event_id:ev.id,title:ev.title,start_at:ev.all_day?fromIso(ev.start).toISOString():ev.start,priority,urgent:false,project_id:p.id};
+    if(DEMO){ S.links.push({id:'lk'+Math.random(),...rec}); render(); return; }
+    const {error}=await sb.from('todo_calendar_links').upsert(rec,{onConflict:'owner_id,calendar_id,google_event_id'}); if(error){ fail(error); return; } await refreshLinks(); };
+}
 async function eventMenu(ev){
   const lk=linkFor(ev)||{priority:false,urgent:false,project_id:null};
   const sh=sheet(`<h3>${esc(ev.title)}</h3><div style="color:var(--mute);font-size:13px">${ev.all_day?'All day':fmtTime(ev.start)+' – '+fmtTime(ev.end)} · ${esc(ev.calendar_name)}</div>
@@ -1289,8 +1323,19 @@ function renderProject(main){
     if(!its.length) tb.appendChild(h('<div class="empty">Nothing yet.</div>'));
     const add=h(`<div class="addrow"><input placeholder="Add a task…"><button>Add</button></div>`);
     const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(tl.id,v); };
-    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); }; tb.appendChild(add); }
+    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); }; tb.appendChild(add);
+    ts.querySelector('h2').appendChild(h(`<button class="act" data-add>+ Add</button>`)); ts.querySelector('[data-add]').onclick=()=>addTaskSheet(tl); }
   main.appendChild(ts);
+  // Calendar events tagged to this project (todo_calendar_links.project_id)
+  const cl=S.links.filter(l=>l.project_id===p.id).sort((a,b)=>String(a.start_at||'').localeCompare(String(b.start_at||'')));
+  const cs=h(`<section><h2><span class="lbl">Calendar</span><button class="act" data-addev>+ Add</button></h2><div class="body"></div></section>`);
+  const cb=cs.querySelector('.body');
+  if(!cl.length) cb.appendChild(h('<div class="empty">No events yet.</div>'));
+  for(const l of cl){ const when=l.start_at?longDate(String(l.start_at).slice(0,10)).replace(/, \d{4}$/,'')+(String(l.start_at).includes('T')&&!/T00:00/.test(l.start_at)?' · '+fmtTime(l.start_at):''):'';
+    const r=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t">${esc(String(l.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||l.title)}<span class="roll">· ${esc(when)}</span></div>${l.urgent?'<span class="tag urg">Urgent</span>':l.priority?'<span class="tag pri">Priority</span>':''}<span class="tag src">Calendar</span><button class="more">⋯</button></div>`);
+    r.querySelector('.more').onclick=()=>linkMenu(l); cb.appendChild(r); }
+  cs.querySelector('[data-addev]').onclick=()=>addEventToProject(p);
+  main.appendChild(cs);
   // Budget for this project (same name in the Budget app)
   const bs=h(`<section><h2><span class="lbl">Budget</span></h2><div class="row" style="border:0"><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Open "${esc(p.name)}" in Budget ↗</a></div></div></section>`);
   main.appendChild(bs);
