@@ -372,7 +372,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 39;
+const BUILD = 41;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -681,10 +681,11 @@ function tagsFor(r){
   return s;
 }
 function secPriority(){
-  const sec=h(`<section data-key="priority">${secHead('priority')}<div class="prio-grid"></div></section>`);
+  const sec=h(`<section data-key="priority">${secHead('priority',`<button class="act" data-add>+ Add</button>`)}<div class="prio-grid"></div></section>`);
+  sec.querySelector('[data-add]').onclick=()=>addTaskSheet(S.lists.find(l=>l.kind==='todo'&&!l.project_id),{priority:true});
   const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
-  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.title)}</div>${tagsFor(r)}</div>`);
-    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='budget') row.querySelector('.box').onclick=()=>budgetDone(true); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else row.querySelector('.box').style.visibility='hidden';
+  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.kind==='calendar'?String(r.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||r.title:r.title)}</div>${tagsFor(r)}</div>`);
+    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='budget') row.querySelector('.box').onclick=()=>budgetDone(true); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else if(r.kind==='calendar') row.querySelector('.box').onclick=()=>calendarDone(r); else row.querySelector('.box').style.visibility='hidden';
     if(r.kind==='budget') row.ondblclick=budgetMenu; return row; };
   if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
   const shown=all.length>cap?all.slice(0,cap-1):all;
@@ -780,7 +781,7 @@ function secTodo(){
 const DURS=[['','—'],[15,'15 min'],[30,'30 min'],[45,'45 min'],[60,'1 hr'],[90,'1½ hr'],[120,'2 hr'],[180,'3 hr'],[240,'4 hr'],[480,'All day']];
 function durLabel(n){ n=Number(n)||0; const f=DURS.find(d=>d[0]===n); if(f) return f[1]; return n>=60?(n/60).toFixed(n%60?1:0)+' hr':n+' min'; }
 function durSelect(id,val){ return `<select id="${id}">${DURS.map(([v,l])=>`<option value="${v}" ${String(v)===String(val||'')?'selected':''}>${l}</option>`).join('')}</select>`; }
-function addTaskSheet(list){
+function addTaskSheet(list,preset={}){
   if(!list){ toast('No To Do list yet'); return; }
   let evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
   const evDur=e=>e.all_day?null:Math.round((new Date(e.end)-new Date(e.start))/60000)||null;
@@ -789,8 +790,8 @@ function addTaskSheet(list){
     ${S.gconnected?`<label style="display:flex;align-items:center;gap:10px">From calendar <span class="toggle" id="at-range">${[[0,'Today'],[7,'7 days'],[30,'30 days']].map(([n,l])=>`<button data-n="${n}" class="${n===0?'on':''}">${l}</button>`).join('')}</span></label><select id="at-ev"></select>`:''}
     <label>Task</label><input type="text" id="at-title" placeholder="What needs doing?">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due date</label><input type="date" id="at-due" value="${S.date}"></div><div><label>Duration</label>${durSelect('at-dur','')}</div></div>
-    <div class="opt"><span class="t">Priority</span><button class="sw" data-k="priority"></button></div>
-    <div class="opt"><span class="t">Urgent</span><button class="sw" data-k="urgent"></button></div>
+    <div class="opt"><span class="t">Priority</span><button class="sw ${preset.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${preset.urgent?'on':''}" data-k="urgent"></button></div>
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="at-save">Add</button></div>`);
   const title=sh.querySelector('#at-title'); setTimeout(()=>title.focus(),50);
   const evSel=sh.querySelector('#at-ev');
@@ -1194,6 +1195,11 @@ function evInline(ev){
   const el=h(`<div class="evi"><span class="dot" style="background:${esc(ev.color||'#888')}"></span><span>${ev.all_day?'':fmtTime(ev.start)+' '}${esc(ev.title)}</span><small>${esc(ev.calendar_name)}</small>${lk?.urgent?'<span class="tag urg">Urgent</span>':lk?.priority?'<span class="tag pri">Priority</span>':''}</div>`);
   el.onclick=()=>eventMenu(ev); return el;
 }
+/* Checking off a flagged calendar event in Top Priority clears its flag (the event itself stays on the calendar). */
+async function calendarDone(r){
+  S.top=S.top.filter(x=>x!==r); S.links=S.links.filter(l=>l.id!==r.id&&l.google_event_id!==r.id); render(); if(DEMO) return;
+  const {error}=await sb.from('todo_calendar_links').delete().eq('id',r.id); if(error) fail(error);
+}
 async function eventMenu(ev){
   const lk=linkFor(ev)||{priority:false,urgent:false,project_id:null};
   const sh=sheet(`<h3>${esc(ev.title)}</h3><div style="color:var(--mute);font-size:13px">${ev.all_day?'All day':fmtTime(ev.start)+' – '+fmtTime(ev.end)} · ${esc(ev.calendar_name)}</div>
@@ -1285,6 +1291,9 @@ function renderProject(main){
     const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(tl.id,v); };
     add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); }; tb.appendChild(add); }
   main.appendChild(ts);
+  // Budget for this project (same name in the Budget app)
+  const bs=h(`<section><h2><span class="lbl">Budget</span></h2><div class="row" style="border:0"><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Open "${esc(p.name)}" in Budget ↗</a></div></div></section>`);
+  main.appendChild(bs);
   // Shopping lists
   const sls=S.lists.filter(l=>l.kind==='shopping'&&l.project_id===p.id);
   const ss=h(`<section><h2><span class="lbl">Shopping Lists</span><button class="act" data-new>+ New list</button></h2><div class="body"></div></section>`);
