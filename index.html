@@ -372,7 +372,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 42;
+const BUILD = 43;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -1571,10 +1571,15 @@ async function refreshOnReturn(){ // coming back to the tab/app: pull fresh numb
   try{ await loadDay(); }catch{} loadBudget(); if(S.gconnected) loadEvents(S.date,true); render();
 }
 
+/* ---------------- daily refresh (every page) ---------------- */
+// Every 5 minutes: fresh tasks, calendar and Budget numbers. At midnight: if you were looking at "today", move to the new day.
+let _today=today();
+setInterval(async()=>{ if(!S.user||DEMO) return; try{ await loadDay(); }catch{} if(S.gconnected) loadEvents(S.date,true); loadBudget(); render(); },5*60*1000);
+setInterval(()=>{ const t=today(); if(t!==_today){ const wasToday=S.date===_today; _today=t; if(S.user&&(wasToday||BOARD)&&S.view!=='settings') goDate(t); } },30000);
+
 /* ---------------- board timers, keys, quick add ---------------- */
 if(BOARD){
-  setInterval(()=>{ const c=document.getElementById('clock'); if(c) c.textContent=clockStr(); const t=today(); if(S.user&&S.date!==t&&S._boardDay!==t){ S._boardDay=t; goDate(t); } },30000);
-  setInterval(async()=>{ if(!S.user||DEMO) return; try{ await loadDay(); }catch{} if(S.gconnected) loadEvents(S.date,true); loadBudget(); render(); },5*60*1000);
+  setInterval(()=>{ const c=document.getElementById('clock'); if(c) c.textContent=clockStr(); },30000);
   window.addEventListener('keydown',e=>{ if(e.target.matches('input,textarea')) return;
     if(e.key==='f'||e.key==='F'){ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
     if(/^[1-7]$/.test(e.key)){ goDate(weekOf(S.date)[Number(e.key)-1]); }
