@@ -37,6 +37,14 @@
   DESIGN RULE (Chris, Dec 4 2026): keep it as compact as possible — compact is the first choice for every
   layout decision in every family app. One line per entry, chips not rows, actions inline, no spare padding.
 
+  GROUPS & PROJECT LISTS (build 44): four tiers — Group › Project › Project list › Task.
+  todo_projects.group_name puts projects under a collapsible group row (Projects page and the pinned rows in the daily
+  To Do: one row per group, tap the chevron to open it; open/closed saved per device). A project holds any number of
+  To Do lists (todo_lists kind 'todo', one per project before this build); the project page shows each list as a
+  collapsible block with its open count, "+ New list" on the To Do header, ⋯ on a list to rename or delete it, and
+  "List" in the task sheet. Notes send tasks with a 6th column (list name) and an optional "Group:" line
+  (todo_import_task, migration todo_015).
+
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
 -->
@@ -244,6 +252,13 @@ section.closed>*:not(h2){display:none}
 
 /* projects */
 .pcard{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+.pcard.ingrp{padding-left:34px}
+.grp{display:flex;align-items:center;gap:8px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px;font-weight:600;cursor:pointer;min-height:var(--rowh)}
+.grp .chev{margin:0 2px 4px 2px}.grp.closed .chev{transform:rotate(-45deg);margin:4px 2px 0 2px}
+.grp .t{flex:1;min-width:0}
+.grp.plist{font-size:14px;background:var(--src-bg)}
+.row.inlist{padding-left:30px}
+.row.pinned.ingrp{padding-left:34px}
 .pcard .t{flex:1}.pcard .t small{display:block;color:var(--mute);font-size:12px}
 .settings .row{justify-content:space-between}
 .settings select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
@@ -372,7 +387,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 43;
+const BUILD = 44;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -750,12 +765,11 @@ function secTodo(){
     if(!open.length&&!later.length&&!doneToday.length&&!b.children.length) b.appendChild(h('<div class="empty">Nothing on the list.</div>'));
   }
   const br=budgetRow(); if(br) b.appendChild(br);
-  for(const p of S.projects){
-    const c=S.pcounts.find(x=>x.project_id===p.id); const n=c?Number(c.open_count):0;
-    const row=h(`<div class="row pinned"><div style="width:20px;flex:none"></div><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a></div><span class="count">${n}</span></div>`);
-    row.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); };
-    b.appendChild(row);
-  }
+  const prow=(p,ingrp)=>{ const row=h(`<div class="row pinned ${ingrp?'ingrp':''}"><div style="width:20px;flex:none"></div><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a></div><span class="count">${openCount(p.id)}</span></div>`);
+    row.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); }; return row; };
+  for(const p of S.projects.filter(p=>!p.group_name)) b.appendChild(prow(p,false));
+  for(const [g,ps] of projectGroups()){ const gr=groupRow(g,ps,()=>render()); gr.classList.add('row','pinned'); b.appendChild(gr);
+    if(grpOpen(g)) for(const p of ps) b.appendChild(prow(p,true)); }
   if(isMobile()){
     const add=h(`<div class="addrow"><input placeholder="Add a task…"><button>Add</button></div>`);
     const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v||!list) return; add.querySelector('input').value=''; await addItem(list.id,v); };
@@ -791,6 +805,7 @@ function addTaskSheet(list,preset={}){
     <label>Task</label><input type="text" id="at-title" placeholder="What needs doing?">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due date</label><input type="date" id="at-due" value="${S.date}"></div><div><label>Duration</label>${durSelect('at-dur','')}</div></div>
     <label>Project</label>${projectSelect('at-proj',list.project_id||'')}
+    ${list.project_id&&projectLists(list.project_id).length>1?`<label>List</label>${listSelect('at-list',list.project_id,list.id)}`:''}
     <div class="opt"><span class="t">Priority</span><button class="sw ${preset.priority?'on':''}" data-k="priority"></button></div>
     <div class="opt"><span class="t">Urgent</span><button class="sw ${preset.urgent?'on':''}" data-k="urgent"></button></div>
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="at-save">Add</button></div>`);
@@ -810,7 +825,8 @@ function addTaskSheet(list,preset={}){
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
   const save=async()=>{ const t=title.value.trim(); if(!t){ title.focus(); return; }
     const extra={due_date:sh.querySelector('#at-due').value||null,duration_min:Number(sh.querySelector('#at-dur').value)||null,priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')};
-    const pl=projectTodoList(sh.querySelector('#at-proj').value||null)||list;
+    let pl=projectTodoList(sh.querySelector('#at-proj').value||null)||list;
+    const ls=sh.querySelector('#at-list'); if(ls&&ls.value&&(sh.querySelector('#at-proj').value||null)===(list.project_id||null)) pl=S.lists.find(l=>l.id===ls.value)||pl;
     closeSheet(); await addItem(pl.id,t,extra); };
   sh.querySelector('#at-save').onclick=save; title.onkeydown=e=>{ if(e.key==='Enter') save(); };
 }
@@ -836,13 +852,16 @@ function itemMenu(it){
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
     <label>Duration</label>${durSelect('it-dur',it.duration_min)}
     <label>Project</label>${projectSelect('it-proj',S.lists.find(l=>l.id===it.list_id)?.project_id||'')}
+    ${(()=>{ const pid=S.lists.find(l=>l.id===it.list_id)?.project_id; return pid&&projectLists(pid).length>1?`<label>List</label>${listSelect('it-list',pid,it.list_id)}`:''; })()}
     <label>Attachments</label><div id="it-atts">${attsOf(it.id).map(a=>`<div class="ing"><a href="#" data-open="${esc(a.id)}" style="flex:1;color:var(--accent)">${esc(a.name)}</a><span style="color:var(--mute);font-size:12px">${fmtSize(a.size)}</span><button data-rm="${esc(a.id)}" title="Remove" style="color:var(--urgent)">×</button></div>`).join('')||'<div class="empty" style="padding:4px 0">None yet.</div>'}</div>
     <label class="btn sec sm" style="display:inline-flex;cursor:pointer">+ Add file<input type="file" id="it-file" multiple style="display:none"></label>
     <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ b.classList.toggle('on'); });
   sh.querySelector('#it-save').onclick=async()=>{
     const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),title:sh.querySelector('#it-title').value.trim()||it.title,due_date:sh.querySelector('#it-due').value||null,duration_min:Number(sh.querySelector('#it-dur').value)||null};
-    const pl=projectTodoList(sh.querySelector('#it-proj').value||null); if(pl&&pl.id!==it.list_id) patch.list_id=pl.id;
+    const curPid=S.lists.find(l=>l.id===it.list_id)?.project_id||null, newPid=sh.querySelector('#it-proj').value||null;
+    if(newPid!==curPid){ const pl=projectTodoList(newPid); if(pl&&pl.id!==it.list_id) patch.list_id=pl.id; }
+    else { const ls=sh.querySelector('#it-list'); if(ls&&ls.value&&ls.value!==it.list_id) patch.list_id=ls.value; }
     closeSheet(); await setItem(it.id,patch);
   };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
@@ -1283,26 +1302,44 @@ function renderProjects(main){
   const b=sec.querySelector('.body');
   const all=[...S.projects]; const shared=all.filter(p=>p.owner_id!==S.user.id);
   if(!all.length) b.appendChild(h('<div class="empty">No projects yet. A project holds its own To Do list, shopping lists and notes — Christmas party, birthday trip, that kind of thing.</div>'));
-  for(const p of all){
-    const c=S.pcounts.find(x=>x.project_id===p.id); const n=c?Number(c.open_count):0;
-    const card=h(`<div class="pcard"><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a><small>${p.event_date?longDate(p.event_date):'No date'}${shared.includes(p)?' · shared with you':''}</small></div><span class="count">${n}</span></div>`);
-    card.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); }; b.appendChild(card);
+  const card=(p,ingrp)=>{ const n=openCount(p.id);
+    const card=h(`<div class="pcard ${ingrp?'ingrp':''}"><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a><small>${p.event_date?longDate(p.event_date):'No date'}${shared.includes(p)?' · shared with you':''}</small></div><span class="count">${n}</span></div>`);
+    card.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); }; return card; };
+  for(const p of all.filter(p=>!p.group_name)) b.appendChild(card(p,false));
+  for(const [g,ps] of projectGroups()){
+    b.appendChild(groupRow(g,ps,()=>render()));
+    if(grpOpen(g)) for(const p of ps) b.appendChild(card(p,true));
   }
   sec.querySelector('[data-new]').onclick=newProject;
   main.appendChild(sec);
 }
 async function newProject(){
-  const sh=sheet(`<h3>New project</h3><label>Name</label><input type="text" id="pn" placeholder="Christmas Party"><label>Date (optional)</label><input type="date" id="pd">
+  const sh=sheet(`<h3>New project</h3><label>Name</label><input type="text" id="pn" placeholder="Christmas Party"><label>Date (optional)</label><input type="date" id="pd"><label>Group (optional)</label>${groupInput('pg','')}
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="pok">Create</button></div>`);
   sh.querySelector('#pok').onclick=async()=>{
-    const name=sh.querySelector('#pn').value.trim(), event_date=sh.querySelector('#pd').value||null; if(!name) return; closeSheet();
-    if(DEMO){ const p={id:'p'+Math.random(),name,event_date,owner_id:S.user.id}; S.projects.push(p); S.lists.push({id:'l'+Math.random(),kind:'todo',project_id:p.id,name:'To Do',owner_id:S.user.id}); openProject(p.id); return; }
-    const {data,error}=await sb.from('todo_projects').insert({name,event_date}).select().single(); if(error){ fail(error); return; }
+    const name=sh.querySelector('#pn').value.trim(), event_date=sh.querySelector('#pd').value||null, group_name=sh.querySelector('#pg').value.trim()||null; if(!name) return; closeSheet();
+    if(DEMO){ const p={id:'p'+Math.random(),name,event_date,group_name,owner_id:S.user.id}; S.projects.push(p); S.lists.push({id:'l'+Math.random(),kind:'todo',project_id:p.id,name:'To Do',owner_id:S.user.id}); openProject(p.id); return; }
+    const {data,error}=await sb.from('todo_projects').insert({name,event_date,group_name}).select().single(); if(error){ fail(error); return; }
     const l=await sb.from('todo_lists').insert({kind:'todo',project_id:data.id,name:'To Do'}).select().single(); if(l.error){ fail(l.error); return; }
     S.projects.push(data); S.lists.push(l.data); openProject(data.id);
   };
 }
 function openProject(id){ S.project=id; S.view='project'; render(); }
+/* ---- Project groups: todo_projects.group_name; open/closed per device ---- */
+function openCount(project_id){ const c=S.pcounts.find(x=>x.project_id===project_id); return c?Number(c.open_count):0; }
+function projectGroups(){ const m=new Map(); for(const p of S.projects){ if(!p.group_name) continue; const k=p.group_name.trim(); if(!m.has(k)) m.set(k,[]); m.get(k).push(p); } return [...m.entries()].sort((a,b)=>a[0].localeCompare(b[0])); }
+function groupNames(){ return projectGroups().map(([g])=>g); }
+function grpOpen(g){ try{ return localStorage.getItem('todo.grp.'+g)==='1'; }catch(e){ return false; } }
+function setGrpOpen(g,v){ try{ localStorage.setItem('todo.grp.'+g,v?'1':'0'); }catch(e){} }
+function groupRow(g,ps,after){ const n=ps.reduce((a,p)=>a+openCount(p.id),0); const open=grpOpen(g);
+  const r=h(`<div class="grp ${open?'':'closed'}"><span class="chev"></span><div class="t">${esc(g)}<span class="roll">· ${ps.length} project${ps.length==1?'':'s'}</span></div><span class="count">${n}</span></div>`);
+  r.onclick=()=>{ setGrpOpen(g,!grpOpen(g)); after(); }; return r; }
+function groupInput(id,cur){ return `<input type="text" id="${id}" list="${id}-l" value="${esc(cur||'')}" placeholder="None"><datalist id="${id}-l">${groupNames().map(g=>`<option value="${esc(g)}">`).join('')}</datalist>`; }
+/* ---- Project lists: a project holds any number of To Do lists; open/closed per device ---- */
+function projectLists(project_id){ return S.lists.filter(l=>l.kind==='todo'&&l.project_id===project_id); }
+function plOpen(id){ try{ return localStorage.getItem('todo.pl.'+id)!=='0'; }catch(e){ return true; } }
+function setPlOpen(id,v){ try{ localStorage.setItem('todo.pl.'+id,v?'1':'0'); }catch(e){} }
+function listSelect(id,project_id,cur){ const ls=projectLists(project_id); return `<select id="${id}">${ls.map(l=>`<option value="${l.id}" ${cur===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}</select>`; }
 function renderProject(main){
   const p=S.projects.find(x=>x.id===S.project); if(!p){ S.view='projects'; render(); return; }
   main.innerHTML='';
@@ -1313,18 +1350,26 @@ function renderProject(main){
   head.querySelector('.more').onclick=()=>projectMenu(p);
   main.appendChild(head);
   // To Do
-  const tl=S.lists.find(l=>l.kind==='todo'&&l.project_id===p.id);
-  const ts=h(`<section><h2><span class="lbl">To Do</span></h2><div class="body"></div></section>`);
+  const pls=projectLists(p.id); const tl=pls[0];
+  const ts=h(`<section><h2><span class="lbl">To Do</span><button class="act" data-newlist>+ New list</button></h2><div class="body"></div></section>`);
   const tb=ts.querySelector('.body');
-  if(tl){ const its=S.items.filter(i=>i.list_id===tl.id); const open=its.filter(i=>!i.done), done=its.filter(i=>i.done);
-    open.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9')));
-    for(const it of open){ const r=itemRow(it); if(it.due_date) r.querySelector('.t').insertAdjacentHTML('beforeend',`<span class="roll">· due ${it.due_date.slice(5).replace('-','/')}</span>`); tb.appendChild(r); }
-    for(const it of done) tb.appendChild(itemRow(it));
+  ts.querySelector('[data-newlist]').onclick=()=>newList('todo',p.id);
+  const byPri=(a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9'))||byOrder(a,b);
+  const dueTag=(r,it)=>{ if(it.due_date) r.querySelector('.t').insertAdjacentHTML('beforeend',`<span class="roll">· due ${it.due_date.slice(5).replace('-','/')}</span>`); return r; };
+  for(const l of pls){
+    const its=S.items.filter(i=>i.list_id===l.id); const open=its.filter(i=>!i.done).sort(byPri), done=its.filter(i=>i.done);
+    const one=pls.length===1, isOpen=one||plOpen(l.id);
+    if(!one){ const hd=h(`<div class="grp plist ${isOpen?'':'closed'}"><span class="chev"></span><div class="t">${esc(l.name)}</div><span class="count">${open.length}</span><button class="more">⋯</button></div>`);
+      hd.onclick=()=>{ setPlOpen(l.id,!isOpen); render(); }; hd.querySelector('.more').onclick=e=>{ e.stopPropagation(); listMenu(l); }; tb.appendChild(hd); }
+    if(!isOpen) continue;
+    for(const it of open){ const r=dueTag(itemRow(it),it); if(!one) r.classList.add('inlist'); tb.appendChild(r); }
+    for(const it of done){ const r=itemRow(it); if(!one) r.classList.add('inlist'); tb.appendChild(r); }
     if(!its.length) tb.appendChild(h('<div class="empty">Nothing yet.</div>'));
-    const add=h(`<div class="addrow"><input placeholder="Add a task…"><button>Add</button></div>`);
-    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(tl.id,v); };
+    const add=h(`<div class="addrow ${one?'':'inlist'}"><input placeholder="Add to ${esc(l.name)}…"><button>Add</button></div>`);
+    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(l.id,v); };
     add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); }; tb.appendChild(add);
-    ts.querySelector('h2').appendChild(h(`<button class="act" data-add>+ Add</button>`)); ts.querySelector('[data-add]').onclick=()=>addTaskSheet(tl); }
+  }
+  if(tl){ ts.querySelector('h2').appendChild(h(`<button class="act" data-add>+ Add</button>`)); ts.querySelector('[data-add]').onclick=()=>addTaskSheet(tl); }
   main.appendChild(ts);
   // Calendar events tagged to this project (todo_calendar_links.project_id)
   const cl=S.links.filter(l=>l.project_id===p.id).sort((a,b)=>String(a.start_at||'').localeCompare(String(b.start_at||'')));
@@ -1370,9 +1415,9 @@ function renderProject(main){
 }
 function projectMenu(p){
   const mine=p.owner_id===S.user.id;
-  const sh=sheet(`<h3>${esc(p.name)}</h3><label>Name</label><input type="text" id="pn" value="${esc(p.name)}"><label>Date</label><input type="date" id="pd" value="${p.event_date||''}">
+  const sh=sheet(`<h3>${esc(p.name)}</h3><label>Name</label><input type="text" id="pn" value="${esc(p.name)}"><label>Date</label><input type="date" id="pd" value="${p.event_date||''}"><label>Group</label>${groupInput('pg',p.group_name)}
     <div class="actions">${mine?'<button class="btn sec" id="parch">Archive</button>':''}<span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="psave">Save</button></div>`);
-  sh.querySelector('#psave').onclick=async()=>{ const name=sh.querySelector('#pn').value.trim()||p.name, event_date=sh.querySelector('#pd').value||null; closeSheet(); p.name=name; p.event_date=event_date; render(); if(DEMO) return; const {error}=await sb.from('todo_projects').update({name,event_date}).eq('id',p.id); if(error) fail(error); };
+  sh.querySelector('#psave').onclick=async()=>{ const name=sh.querySelector('#pn').value.trim()||p.name, event_date=sh.querySelector('#pd').value||null, group_name=sh.querySelector('#pg').value.trim()||null; closeSheet(); p.name=name; p.event_date=event_date; p.group_name=group_name; render(); if(DEMO) return; const {error}=await sb.from('todo_projects').update({name,event_date,group_name}).eq('id',p.id); if(error) fail(error); };
   const a=sh.querySelector('#parch'); if(a) a.onclick=async()=>{ if(!confirm('Archive "'+p.name+'"? It leaves the lists but nothing is deleted.')) return; closeSheet(); S.projects=S.projects.filter(x=>x.id!==p.id); S.view='projects'; render(); if(DEMO) return; const {error}=await sb.from('todo_projects').update({archived:true}).eq('id',p.id); if(error) fail(error); };
 }
 async function loadShares(){ if(DEMO) return []; return await rpc('todo_my_shares'); }
@@ -1524,12 +1569,17 @@ function demoState(){
   const me='demo'; const d=S.date; const td=l=>({id:l,owner_id:me});
   S.settings={meal_view:'day',section_layout:DEFAULT_LAYOUT,keywords:[{kw:'Task',target:'todo',keep:false},{kw:'Gro',target:'shopping',list_id:'L2',keep:true},{kw:'Dinner',target:'meal',slot:'dinner',keep:true},{kw:'Note',target:'notes',keep:false},{kw:'Priority',target:'priority',keep:true}]};
   S.lists=[{id:'L1',kind:'todo',name:'To Do',project_id:null,owner_id:me},{id:'L2',kind:'shopping',name:'Gro',project_id:null,owner_id:me},{id:'L3',kind:'shopping',name:'Christmas',project_id:null,owner_id:me},{id:'L4',kind:'todo',name:'To Do',project_id:'P1',owner_id:me},{id:'L5',kind:'todo',name:'To Do',project_id:'P2',owner_id:me}];
-  S.projects=[{id:'P1',name:'Christmas Party',event_date:addDays(d,40),owner_id:me},{id:'P2',name:'Birthday trip',event_date:addDays(d,20),owner_id:me}];
+  S.projects=[{id:'P1',name:'Christmas Party',event_date:addDays(d,40),owner_id:me},{id:'P2',name:'Birthday trip',event_date:addDays(d,20),owner_id:me},
+    {id:'P3',name:'Greater Peace MBC – IT',event_date:null,group_name:'Greater Peace MBC',owner_id:me},{id:'P4',name:'To-Do App',event_date:null,group_name:'Personal apps',owner_id:me},{id:'P5',name:'Budget App',event_date:null,group_name:'Personal apps',owner_id:me},{id:'P6',name:'Turner Jones Management Group',event_date:null,group_name:'Turner Jones Management Group',owner_id:me},{id:'P7',name:'Digital Card',event_date:null,group_name:'Turner Jones Management Group',owner_id:me}];
+  S.lists.push({id:'L6',kind:'todo',name:'Notebook in the portal',project_id:'P3',owner_id:me},{id:'L6b',kind:'todo',name:'Network, switches and internet',project_id:'P3',owner_id:me},{id:'L6c',kind:'todo',name:'Members Portal',project_id:'P3',owner_id:me},{id:'L7',kind:'todo',name:'To Do',project_id:'P4',owner_id:me},{id:'L8',kind:'todo',name:'To Do',project_id:'P5',owner_id:me},{id:'L9',kind:'todo',name:'Websites',project_id:'P6',owner_id:me},{id:'L9b',kind:'todo',name:'Client portal',project_id:'P6',owner_id:me},{id:'L10',kind:'todo',name:'To Do',project_id:'P7',owner_id:me});
   const c=addDays(d,-2)+'T12:00:00';
   S.items=[{id:'i1',list_id:'L1',title:'Submit CACFP claim',urgent:true,created_at:d+'T08:00:00'},{id:'i2',list_id:'L1',title:'Call GoDaddy about DNS',created_at:c},{id:'i3',list_id:'L1',title:'Payroll upload',done:true,done_at:d+'T09:00:00',created_at:c},{id:'i4',list_id:'L1',title:'Return library books',created_at:d+'T08:00:00'},{id:'i5',list_id:'L1',title:'Order church A/V cables',priority:true,created_at:d+'T08:00:00'},
     {id:'g1',list_id:'L2',title:'Dog food',priority:true,created_at:c},{id:'g2',list_id:'L2',title:'Chicken thighs',source:'Chicken fajitas',created_at:c},{id:'g3',list_id:'L2',title:'Bell peppers',source:'Chicken fajitas',created_at:c},{id:'g4',list_id:'L2',title:'Milk',done:true,created_at:c},{id:'g5',list_id:'L2',title:'Tortillas',source:'Chicken fajitas',created_at:c},{id:'x1',list_id:'L3',title:'Yard lights',priority:true,created_at:c},
-    {id:'p1',list_id:'L4',title:'Book the venue',priority:true,due_date:addDays(d,12),created_at:c},{id:'p2',list_id:'L4',title:'Send invites',due_date:addDays(d,25),created_at:c},{id:'p3',list_id:'L5',title:'Book hotel',priority:true,due_date:addDays(d,5),created_at:c},{id:'p4',list_id:'L5',title:'Pack',created_at:c}].map(i=>({done:false,priority:false,urgent:false,...i}));
-  S.pcounts=[{project_id:'P1',open_count:2},{project_id:'P2',open_count:2}];
+    {id:'p1',list_id:'L4',title:'Book the venue',priority:true,due_date:addDays(d,12),created_at:c},{id:'p2',list_id:'L4',title:'Send invites',due_date:addDays(d,25),created_at:c},{id:'p3',list_id:'L5',title:'Book hotel',priority:true,due_date:addDays(d,5),created_at:c},{id:'p4',list_id:'L5',title:'Pack',created_at:c},
+    {id:'q1',list_id:'L6',title:'Notebook in the portal (Staff and IT sections, blocked by role) (in progress)',source:'GPMBC-043',created_at:c},{id:'q2',list_id:'L6',title:'Paste the current portal file into the /portal Code Block',source:'GPMBC-052',done:true,done_at:d+'T09:00:00',created_at:c},{id:'q3',list_id:'L6',title:'Add the alarm and internet provider contacts in the Notebook (in progress)',source:'GPMBC-053',created_at:c},{id:'q4',list_id:'L6',title:'Retire the GPMBC IT Notebook Google Site',source:'GPMBC-057',due_date:addDays(d,6),created_at:c},{id:'q5',list_id:'L6',title:'Set who sees each part of the Notebook — waiting on Chris',source:'GPMBC-058',created_at:c},
+    {id:'q7',list_id:'L6b',title:'Replace the network switches — in phases',source:'GPMBC-030',created_at:c},{id:'q8',list_id:'L6b',title:'Cut over to the new internet provider',source:'GPMBC-012',done:true,done_at:c,created_at:c},{id:'q9',list_id:'L6c',title:'Test the Members Portal on real phones and computers (in progress)',source:'GPMBC-040',created_at:c},
+    {id:'q10',list_id:'L7',title:'Update the To-Do white paper and Drive backup',source:'TODO-001',created_at:c},{id:'q11',list_id:'L8',title:'Upload the v81 index.html — waiting on Chris',source:'BUD-005',created_at:c},{id:'q13',list_id:'L9',title:'Send a headshot and three splash photos — waiting on Chris',source:'TJMG-035',created_at:c},{id:'q15',list_id:'L9b',title:'Try the client portal on himself — waiting on Chris',source:'TJMG-032',created_at:c},{id:'q14',list_id:'L10',title:'Confirm the TEST ONLY label is gone from the Google Wallet pass — waiting on Chris',source:'CARD-002',created_at:c}].map(i=>({done:false,priority:false,urgent:false,...i}));
+  S.pcounts=[{project_id:'P1',open_count:2},{project_id:'P2',open_count:2},{project_id:'P3',open_count:6},{project_id:'P4',open_count:1},{project_id:'P5',open_count:1},{project_id:'P6',open_count:2},{project_id:'P7',open_count:1}];
   S.meals=[{id:'m1',date:d,slot:'breakfast',title:'Eggs & grits'},{id:'m2',date:d,slot:'lunch',title:'Leftover chili'},{id:'m3',date:addDays(d,1),slot:'dinner',title:'Chicken fajitas',recipe:demoRecipe('Chicken fajitas')}];
   S.water={glasses:3,goal:8}; S.note={body:'Ask Beau about the Intune pilot dates.'};
   S.gconnected=true; S.calendars=[{id:'c1',name:'Family',writable:true,primary:true},{id:'c2',name:'Personal',writable:true}];
