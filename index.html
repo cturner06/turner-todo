@@ -43,7 +43,8 @@
   To Do lists (todo_lists kind 'todo', one per project before this build); the project page shows each list as a
   collapsible block with its open count, "+ New list" on the To Do header, ⋯ on a list to rename or delete it, and
   "List" in the task sheet. Notes send tasks with a 6th column (list name) and an optional "Group:" line
-  (todo_import_task, migration todo_015).
+  (todo_import_task, migration todo_015). Build 45: completed tasks in a project list fold under one "Done · n" row
+  (closed by default, tap to open; remembered per device) so the list stays short.
 
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
@@ -257,6 +258,7 @@ section.closed>*:not(h2){display:none}
 .grp .chev{margin:0 2px 4px 2px}.grp.closed .chev{transform:rotate(-45deg);margin:4px 2px 0 2px}
 .grp .t{flex:1;min-width:0}
 .grp.plist{font-size:14px;background:var(--src-bg)}
+.grp.donerow{font-size:13px;font-weight:500;color:var(--mute);min-height:30px;padding-top:4px;padding-bottom:4px}.grp.donerow .count{background:var(--mute)}
 .row.inlist{padding-left:30px}
 .row.pinned.ingrp{padding-left:34px}
 .pcard .t{flex:1}.pcard .t small{display:block;color:var(--mute);font-size:12px}
@@ -387,7 +389,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 44;
+const BUILD = 45;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -1339,6 +1341,8 @@ function groupInput(id,cur){ return `<input type="text" id="${id}" list="${id}-l
 function projectLists(project_id){ return S.lists.filter(l=>l.kind==='todo'&&l.project_id===project_id); }
 function plOpen(id){ try{ return localStorage.getItem('todo.pl.'+id)!=='0'; }catch(e){ return true; } }
 function setPlOpen(id,v){ try{ localStorage.setItem('todo.pl.'+id,v?'1':'0'); }catch(e){} }
+function doneOpen(id){ try{ return localStorage.getItem('todo.done.'+id)==='1'; }catch(e){ return false; } }
+function setDoneOpen(id,v){ try{ localStorage.setItem('todo.done.'+id,v?'1':'0'); }catch(e){} }
 function listSelect(id,project_id,cur){ const ls=projectLists(project_id); return `<select id="${id}">${ls.map(l=>`<option value="${l.id}" ${cur===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}</select>`; }
 function renderProject(main){
   const p=S.projects.find(x=>x.id===S.project); if(!p){ S.view='projects'; render(); return; }
@@ -1363,7 +1367,10 @@ function renderProject(main){
       hd.onclick=()=>{ setPlOpen(l.id,!isOpen); render(); }; hd.querySelector('.more').onclick=e=>{ e.stopPropagation(); listMenu(l); }; tb.appendChild(hd); }
     if(!isOpen) continue;
     for(const it of open){ const r=dueTag(itemRow(it),it); if(!one) r.classList.add('inlist'); tb.appendChild(r); }
-    for(const it of done){ const r=itemRow(it); if(!one) r.classList.add('inlist'); tb.appendChild(r); }
+    if(done.length){ const dOpen=doneOpen(l.id);
+      const dr=h(`<div class="grp donerow ${one?'':'inlist'} ${dOpen?'':'closed'}"><span class="chev"></span><div class="t">Done</div><span class="count">${done.length}</span></div>`);
+      dr.onclick=()=>{ setDoneOpen(l.id,!dOpen); render(); }; tb.appendChild(dr);
+      if(dOpen) for(const it of done){ const r=itemRow(it); if(!one) r.classList.add('inlist'); tb.appendChild(r); } }
     if(!its.length) tb.appendChild(h('<div class="empty">Nothing yet.</div>'));
     const add=h(`<div class="addrow ${one?'':'inlist'}"><input placeholder="Add to ${esc(l.name)}…"><button>Add</button></div>`);
     const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(l.id,v); };
