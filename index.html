@@ -406,7 +406,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 50;
+const BUILD = 51;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -724,11 +724,23 @@ function tagsFor(r){
   else s+=`<span class="tag src">To Do</span>`;
   return s;
 }
+/* Taking a row off by hand: clears Priority and Urgent, and off_top keeps a dated project task from coming back. The task, its due date and its list stay as they are. */
+function topRemove(r){
+  const top=S.top, none={priority:false,urgent:false}, was={priority:!!r.priority,urgent:!!r.urgent}; let put;
+  if(r.kind==='item'){ const off=!!S.items.find(i=>i.id===r.id)?.off_top; put=v=>setItem(r.id,v?{...none,off_top:true}:{...was,off_top:off}); }
+  else if(r.kind==='budget') put=async v=>{ await saveSettings({budget_flags:{...(S.settings.budget_flags||{}),...(v?none:was)}}); render(); };
+  else if(r.kind==='kw') put=v=>setMark(r.id,{hidden:v});
+  else put=async v=>{ const patch=v?none:was, l=S.links.find(x=>x.id===r.id||(DEMO&&x.google_event_id===r.id)); if(l) Object.assign(l,patch); render(); if(DEMO) return;
+    const {error}=await sb.from('todo_calendar_links').update(patch).eq('id',r.id); if(error) fail(error); await refreshLinks(); };
+  S.top=top.filter(x=>x!==r); put(true);
+  toastUndo('Removed from Top Priority',()=>{ S.top=top; put(false); });
+}
 function secPriority(){
   const sec=h(`<section data-key="priority">${secHead('priority',`<button class="act" data-add>+ Add</button>`)}<div class="prio-grid"></div></section>`);
   sec.querySelector('[data-add]').onclick=()=>addTaskSheet(S.lists.find(l=>l.kind==='todo'&&!l.project_id),{priority:true});
   const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
-  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.kind==='calendar'?String(r.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||r.title:r.title)}</div>${tagsFor(r)}</div>`);
+  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.kind==='calendar'?String(r.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||r.title:r.title)}</div>${tagsFor(r)}<button class="more off" title="Remove from Top Priority" aria-label="Remove from Top Priority: ${esc(r.title)}">×</button></div>`);
+    row.querySelector('.off').onclick=()=>topRemove(r);
     if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='budget') row.querySelector('.box').onclick=()=>budgetDone(true); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else if(r.kind==='calendar') row.querySelector('.box').onclick=()=>calendarDone(r); else row.querySelector('.box').style.visibility='hidden';
     if(r.kind==='budget') row.ondblclick=budgetMenu; return row; };
   if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
@@ -744,7 +756,7 @@ function moreRow(n, title, buildRows){
   row.querySelector('button').onclick=()=>{
     const sh=sheet(`<h3>${esc(title)}</h3><div class="morelist"></div><div class="actions"><button class="btn sec" data-close>Close</button></div>`);
     const ml=sh.querySelector('.morelist'); for(const r of buildRows()) ml.appendChild(r);
-    ml.addEventListener('click',e=>{ if(e.target.closest('.box')) setTimeout(closeSheet,80); });
+    ml.addEventListener('click',e=>{ if(e.target.closest('.box,.off')) setTimeout(closeSheet,80); });
   };
   return row;
 }
@@ -877,6 +889,7 @@ function itemMenu(it){
   const sh=sheet(`<h3>${esc(it.title)}</h3>
     <div class="opt"><span class="t">Priority</span><button class="sw ${it.priority?'on':''}" data-k="priority"></button></div>
     <div class="opt"><span class="t">Urgent</span><button class="sw ${it.urgent?'on':''}" data-k="urgent"></button></div>
+    ${it.off_top&&it.due_date&&S.lists.find(l=>l.id===it.list_id)?.project_id?'<div class="opt"><span class="t">Kept out of Top Priority</span><button class="btn sec sm" id="it-back">Put back</button></div>':''}
     <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
     <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
     <label>Duration</label>${durSelect('it-dur',it.duration_min)}
@@ -888,11 +901,13 @@ function itemMenu(it){
   sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ b.classList.toggle('on'); });
   sh.querySelector('#it-save').onclick=async()=>{
     const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),title:sh.querySelector('#it-title').value.trim()||it.title,due_date:sh.querySelector('#it-due').value||null,duration_min:Number(sh.querySelector('#it-dur').value)||null};
+    if(it.off_top&&(patch.priority||patch.urgent)) patch.off_top=false; // flagging it is putting it back
     const curPid=S.lists.find(l=>l.id===it.list_id)?.project_id||null, newPid=sh.querySelector('#it-proj').value||null;
     if(newPid!==curPid){ const pl=projectTodoList(newPid); if(pl&&pl.id!==it.list_id) patch.list_id=pl.id; }
     else { const ls=sh.querySelector('#it-list'); if(ls&&ls.value&&ls.value!==it.list_id) patch.list_id=ls.value; }
     closeSheet(); await setItem(it.id,patch);
   };
+  const pb=sh.querySelector('#it-back'); if(pb) pb.onclick=()=>{ closeSheet(); setItem(it.id,{off_top:false}); };
   sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
   sh.querySelector('#it-file').onchange=async e=>{ const files=[...e.target.files]; if(!files.length) return; closeSheet(); await uploadAtts(it,files); itemMenu(it); };
   sh.querySelectorAll('[data-open]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); openAtt(a.dataset.open); });
@@ -1510,7 +1525,7 @@ async function renderSettings(main){
   sec.querySelector('#outall').onclick=async()=>{ if(!confirm('Sign out on every device and app?')) return; await sb.auth.signOut({scope:'global'}); location.reload(); };
   sec.querySelector('#chpw').onclick=()=>changePasswordSheet(false);
   main.appendChild(sec);
-  if(S.asst){ const r=h('<div class="row"><div class="t">Email accounts</div><button class="btn sm sec">Open</button></div>'); r.querySelector('button').onclick=()=>{ S.view='accounts'; render(); }; sec.querySelector('.row').after(r); }
+  if(S.asst){ const r=h('<div class="row"><div class="t">Email accounts</div><button class="btn sm sec">Open</button></div>'); r.querySelector('button').onclick=()=>{ goAccounts(); }; sec.querySelector('.row').after(r); }
   // shared lists (daily)
   const mineLists=S.lists.filter(l=>!l.project_id&&l.owner_id===S.user.id);
   const sh=h(`<section><h2><span class="lbl">Sharing</span></h2><div class="body"></div></section>`); const b=sh.querySelector('.body');
@@ -1610,18 +1625,47 @@ async function loadAsst(){
       sb.from('asst_accounts').select('id,provider,address,name,status,last_checked_at,last_error').order('created_at'),
       sb.from('asst_inbox').select(cols).eq('pick',true).order('received_at',{ascending:false}).limit(200),
       sb.from('asst_inbox').select(cols).eq('pick',false).gte('received_at',since).order('received_at',{ascending:false}).limit(200),
-      sb.from('asst_settings').select('start_hour,end_hour,skip_budget').maybeSingle(),
+      sb.from('asst_settings').select('start_hour,end_hour,skip_budget,alerts,summary_hour').maybeSingle(),
       sb.from('asst_skips').select('id,address,name').order('created_at',{ascending:false}),
       sb.rpc('asst_budget_ready')
     ]);
     for(const r of [acc,want,rest,set,skips,ready]) if(r.error) throw r.error;
     S.asst={accounts:acc.data,want:want.data,rest:rest.data,hours:{start_hour:set.data?.start_hour??6,end_hour:set.data?.end_hour??22},
-      skipBudget:set.data?.skip_budget??true,skips:skips.data,budgetReady:ready.data};
-    render();
+      skipBudget:set.data?.skip_budget??true,alerts:set.data?.alerts??true,summary:set.data?set.data.summary_hour:7,skips:skips.data,budgetReady:ready.data};
+    render(); if(GO_INBOX){ GO_INBOX=false; goInbox(); }
   }catch(e){ console.error('assistant',e); }
 }
+/* Phone alerts. Each phone or browser turns them on for itself (asst_push_devices); sw.js shows them; asst-sync sends them. */
+let GO_INBOX=PARAMS.get('go')==='inbox'; if(GO_INBOX) history.replaceState(null,'',location.pathname);
+function goInbox(){ S.view='daily'; S.project=null; render(); setTimeout(()=>document.querySelector('[data-key=inbox]')?.scrollIntoView?.({block:'start'}),60); }
+if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message',e=>{ if(e.data==='inbox'&&S.asst){ goInbox(); loadAsst(); } });
+const canPush=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const keyBytes=k=>Uint8Array.from(atob(k.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function pushSub(){ const reg=canPush()&&await navigator.serviceWorker.getRegistration(); return reg?reg.pushManager.getSubscription():null; }
+async function loadPush(){ // is this phone on? Both sides have to agree: the browser's own record, and our list
+  if(DEMO||S.pushBusy) return;
+  let on=false;
+  try{ const sub=await pushSub(); if(sub&&Notification.permission==='granted'){ const {data,error}=await sb.from('asst_push_devices').select('id').eq('endpoint',sub.endpoint); if(error) throw error; on=data.length>0; } }catch(e){ console.error('alerts',e); }
+  if(on!==!!S.push){ S.push=on; if(S.view==='accounts') render(); }
+}
+async function pushOn(){
+  if(!canPush()) throw new Error(/iPhone|iPad/.test(navigator.userAgent)?'On an iPhone, add the planner to your Home Screen first, then open it from there.':"This browser can't show alerts.");
+  if(await Notification.requestPermission()!=='granted') throw new Error("Alerts are blocked for this site. Allow notifications for it in your browser's settings, then try again.");
+  const {key}=await fn('asst-sync',{op:'push_key'}), reg=await navigator.serviceWorker.ready;
+  await (await reg.pushManager.getSubscription())?.unsubscribe();
+  const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(key)}), k=sub.toJSON().keys;
+  const {error}=await sb.from('asst_push_devices').insert({endpoint:sub.endpoint,p256dh:k.p256dh,auth:k.auth}); if(error){ await sub.unsubscribe(); throw error; }
+}
+async function pushOff(){ const sub=await pushSub(); if(!sub) return; const {error}=await sb.from('asst_push_devices').delete().eq('endpoint',sub.endpoint); if(error) throw error; await sub.unsubscribe(); }
+async function pushToggle(){
+  if(S.pushBusy) return; const v=!S.push; S.pushBusy=true;
+  try{ if(!DEMO) await (v?pushOn():pushOff()); S.push=v; toast(v?'Alerts are on for this phone':'Alerts are off for this phone'); }
+  catch(e){ console.error(e); sheet(`<h3>Alerts didn't change</h3><div style="font-size:14px">${esc(e?.message||String(e))}</div><div class="actions"><button class="btn" data-close>OK</button></div>`); }
+  S.pushBusy=false; render();
+}
+async function pushTest(){ if(DEMO){ toast('Sends one test alert to this phone'); return; } try{ const sub=await pushSub(); await fn('asst-sync',{op:'push_test',endpoint:sub?.endpoint}); toast('Test sent'); }catch(e){ fail(e); } }
 function asstChecked(){ const t=S.asst.accounts.map(a=>a.last_checked_at).filter(Boolean).sort().pop(); return t?'Checked '+fmtTime(t):''; }
-function goAccounts(){ S.view='accounts'; render(); }
+function goAccounts(){ S.view='accounts'; render(); loadPush(); }
 function boxOpen(k){ try{ return localStorage.getItem('todo.box.'+k)==='1'; }catch(e){ return false; } }
 function setBoxOpen(k,v){ try{ localStorage.setItem('todo.box.'+k,v?'1':'0'); }catch(e){} }
 function toastUndo(msg,undo){ document.querySelectorAll('.toast.un').forEach(t=>t.remove()); const t=h(`<div class="toast un"><span>${esc(msg)}</span><button>Undo</button></div>`);
@@ -1707,6 +1751,18 @@ function secSkips(){
     r.querySelector('.act').onclick=()=>unskipSender(k.address,k.name,true); b.appendChild(r); }
   return sec;
 }
+function secAlerts(){
+  const a=S.asst, on=!!S.push, dim=on?'':'style="opacity:.45"', dis=on?'':'disabled';
+  const sec=h(`<section class="skipset"><h2><span class="lbl">Phone alerts</span>${on?'<button class="act" data-test>Send a test</button>':''}</h2><div class="body">
+    <div class="row"><span class="t">This phone<small>Turn on once on each phone or computer you want</small></span><button class="sw ${on?'on':''}" data-phone role="switch" aria-checked="${on}" aria-label="Alerts on this phone"></button></div>
+    <div class="row" ${dim}><span class="t">New email to answer or act on<small>One alert per check. Skipped senders stay quiet.</small></span><button class="sw ${a.alerts?'on':''}" data-mail role="switch" aria-checked="${a.alerts}" aria-label="Alert for new email" ${dis}></button></div>
+    <div class="row" ${dim}><span class="t">Morning summary<small>What's waiting in your Inbox. Earlier mail waits for it.</small></span><select data-hour aria-label="Morning summary time, Central" ${dis} style="padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)"><option value="">Off</option>${[5,6,7,8,9,10].map(x=>`<option value="${x}" ${x===a.summary?'selected':''}>${x} AM</option>`).join('')}</select></div></div></section>`);
+  const save=(key,col,v)=>{ a[key]=v; asstChange(DEMO||sb.from('asst_settings').upsert({owner_id:S.user.id,[col]:v,updated_at:new Date().toISOString()}),'Saved'); };
+  sec.querySelector('[data-phone]').onclick=pushToggle; const t=sec.querySelector('[data-test]'); if(t) t.onclick=pushTest;
+  sec.querySelector('[data-mail]').onclick=()=>save('alerts','alerts',!a.alerts);
+  sec.querySelector('[data-hour]').onchange=e=>save('summary','summary_hour',e.target.value?Number(e.target.value):null);
+  return sec;
+}
 function asstSheet(m){
   const acc=S.asst.accounts.find(x=>x.id===m.account_id), places=asstPlaces(), on=S.asst.skips.some(k=>k.address===m.sender_address), note=asstWhy(m);
   const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>${note||on?`<div class="why">${esc(note||`You skip ${m.sender}.`)}${on?' <button class="act" id="as-s">Stop skipping</button>':''}</div>`:''}
@@ -1734,7 +1790,7 @@ function renderAccounts(main){
     b.appendChild(r);
   }
   b.appendChild(h('<div class="row amail" style="color:var(--mute)"><span class="adot off"></span><span class="t">Auburn<span class="roll">Outlook</span></span><span class="roll">Later</span></div>'));
-  main.appendChild(sec); main.appendChild(secSkips());
+  main.appendChild(sec); main.appendChild(secSkips()); main.appendChild(secAlerts());
   const H=S.asst.hours, lab=x=>(x%12||12)+(x<12?' AM':' PM'), opts=(from,to,v)=>{ let o=''; for(let i=from;i<=to;i++) o+=`<option value="${i}" ${i===v?'selected':''}>${lab(i)}</option>`; return o; };
   const c=h(`<section class="settings"><h2><span class="lbl">Checks</span><span class="sum">Every 15 minutes</span></h2><div class="row"><div class="t">Hours <span class="roll">Central</span></div><select id="ah-s" aria-label="Start">${opts(4,11,H.start_hour)}</select> to <select id="ah-e" aria-label="End">${opts(12,23,H.end_hour)}</select></div></section>`);
   const save=async()=>{ H.start_hour=Number(c.querySelector('#ah-s').value); H.end_hour=Number(c.querySelector('#ah-e').value); if(DEMO) return;
@@ -1765,7 +1821,7 @@ async function handleMailReturn(q){
   let saved=null; try{ saved=JSON.parse(sessionStorage.getItem('asst_oauth')||'null'); }catch{} sessionStorage.removeItem('asst_oauth');
   history.replaceState(null,'',location.pathname);
   if(!saved||saved.state!==q.get('state')){ toast('That sign-in expired. Try adding the mailbox again.'); return; }
-  S.view='accounts';
+  S.view='accounts'; loadPush();
   if(!q.get('code')){
     if(q.get('error')&&saved.provider==='outlook') setTimeout(()=>sheet(`<h3>Mailbox not added</h3><div style="font-size:14px">Microsoft stopped the sign-in. If it asked for an admin's approval, that organization's admin has to approve the app first.</div><div style="color:var(--mute);font-size:12px;margin-top:8px;overflow-wrap:anywhere">${esc((q.get('error_description')||q.get('error')).split(/[\r\n]/)[0].slice(0,300))}</div><div class="actions"><button class="btn" data-close>OK</button></div>`),300);
     else toast('Mailbox not added');
@@ -1796,7 +1852,7 @@ function mailboxMenu(a){
     const {error}=await sb.from('asst_accounts').update({name}).eq('id',a.id); if(error) fail(error); };
 }
 function demoAsst(){ const t=S.date+'T21:38:00', link='https://mail.google.com/', m=(id,account_id,label,task,sender,subject,x)=>({id,account_id,label,task,sender,sender_address:id+'@example.com',subject,received_at:t,link,...x});
-  return {hours:{start_hour:6,end_hour:22},skipBudget:true,budgetReady:true,skips:[{id:'k1',address:'m6@example.com',name:'Photo storage'}],
+  return {hours:{start_hour:6,end_hour:22},alerts:true,summary:7,skipBudget:true,budgetReady:true,skips:[{id:'k1',address:'m6@example.com',name:'Photo storage'}],
   accounts:[{id:'a1',provider:'gmail',address:'me@example.com',name:'Personal',status:'ok',last_checked_at:t},{id:'a2',provider:'gmail',address:'office@example.com',name:'Church',status:'signin',last_checked_at:t}],
   want:[m('m1','a1','reply','Confirm Thursday showing','Dana Pruitt','Still good for Thursday at 4?'),m('m2','a2','action','Send W-9 to vendor','Oakline Supply','W-9 needed')],
   rest:[m('m3','a1','fyi','Package left at front door','Parcel service','Delivered'),m('m5','a1','action','Pay the electric bill by January 9','Power company','Your bill is ready',{bill:true,why:'budget'}),m('m6','a1','action','Update your storage plan','Photo storage','Your storage is almost full',{why:'sender'})]}; }
