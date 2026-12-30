@@ -46,6 +46,11 @@
   (todo_import_task, migration todo_015). Build 45: completed tasks in a project list fold under one "Done · n" row
   (closed by default, tap to open; remembered per device) so the list stays short.
 
+  TASK AI ASSISTANT (build 46): owner only. Inbox section = tasks suggested from email (asst_items); checking one calls
+  asst_item_add and it becomes a normal To Do item tagged Email. Accounts screen = asst_accounts; adding a Gmail mailbox
+  goes through Google's read-only sign-in and asst-connect. asst-sync runs every 15 minutes on the server. Everyone else
+  gets no rows and sees no Inbox. Never shown in board mode. Spec: Task AI Assistant - Spec v0.1.
+
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
 -->
@@ -377,6 +382,14 @@ section.rmode .row.blank,section.rmode .row.morerow{display:none}
 .kwadd select{max-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
 select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .kwkeep{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);margin:0}
+.amail .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;padding:4px 0}
+.amail .go,.amail .more{color:var(--chev);font-size:17px;padding:6px 4px;margin:0 -4px;line-height:1;text-decoration:none}
+.amail .box{padding:0}.amail .box::before{content:"";position:absolute;inset:-9px}
+.afold{width:100%;font-size:13px;color:var(--mute);cursor:pointer}
+.afold .chev{display:block;width:8px;height:8px;transform:rotate(-45deg);margin:0 3px}.afold.open .chev{transform:rotate(45deg)}
+.adot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.adot.bad{background:var(--urgent)}.adot.off{background:none;border:1.5px solid var(--box)}
+.toast.un{display:flex;gap:14px;align-items:center;max-width:92vw}.toast.un button{font-weight:600;text-decoration:underline}
+.abtn{width:100%;margin-top:8px;text-align:center}.abtn:disabled{opacity:.5;cursor:default}
 </style>
 </head>
 <body>
@@ -389,7 +402,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 45;
+const BUILD = 46;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -436,9 +449,9 @@ const S = {
   user:null, view:'daily', date: today(), week:null, settings:null,
   lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
   top:[], events:{}, calendars:null, gconnected:false, links:[],
-  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[], reorder:{}
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[], reorder:{}, asst:null, asstMore:false
 };
-const SECTIONS = {priority:'Top Priority', schedule:'Schedule', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
+const SECTIONS = {priority:'Top Priority', schedule:'Schedule', inbox:'Inbox', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
 const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
 
 /* ---------------- helpers ---------------- */
@@ -540,7 +553,7 @@ async function loadAll(){
   if(S.settings.appearance&&Object.keys(S.settings.appearance).length) applyAppearance(S.settings.appearance);
   if(!S.shopTab){ const g=S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id); S.shopTab=g?.id||null; }
   await loadDay();
-  loadBudget();
+  loadBudget(); loadAsst();
   rpc('todo_google_connected').then(v=>{ S.gconnected=!!v; if(S.gconnected) loadEvents(S.date); else render(); }).catch(()=>{});
 }
 async function loadDay(){
@@ -563,7 +576,7 @@ async function refreshItems(){ const r=await sb.from('todo_items').select('*').o
   const c=await sb.from('todo_v_project_counts').select('*'); if(!c.error) S.pcounts=c.data; render(); }
 async function saveSettings(patch){ Object.assign(S.settings,patch); if(DEMO) return;
   const {error}=await sb.from('todo_settings').upsert({owner_id:S.user.id,...patch,updated_at:new Date().toISOString()}); if(error) fail(error); }
-function layout(){ let l=S.settings.section_layout; if(!Array.isArray(l)||!l.length) l=DEFAULT_LAYOUT; const keys=l.map(x=>x.key); for(const k of Object.keys(SECTIONS)) if(!keys.includes(k)) l.push({key:k,open:true,show:true}); return l; }
+function layout(){ let l=S.settings.section_layout; if(!Array.isArray(l)||!l.length) l=DEFAULT_LAYOUT; const keys=l.map(x=>x.key); for(const k of Object.keys(SECTIONS)) if(!keys.includes(k)){ const row={key:k,open:true,show:true}, at=k==='inbox'?l.findIndex(x=>x.key==='todo'):-1; if(at>=0) l=[...l.slice(0,at),row,...l.slice(at)]; else l=[...l,row]; } return l; }
 
 /* ---------------- Google ---------------- */
 function googleConnect(){
@@ -572,6 +585,7 @@ function googleConnect(){
 }
 async function handleGoogleReturn(){
   const q=new URLSearchParams(location.search); const code=q.get('code');
+  if((q.get('state')||'').startsWith('asst.')){ await handleMailReturn(q); return; }
   if(!code) return;
   history.replaceState(null,'',location.pathname);
   try{ await fn('todo-google',{action:'exchange',code,redirect_uri:location.origin}); toast('Google Calendar connected'); }
@@ -602,6 +616,7 @@ function render(){
   else if(S.view==='projects') renderProjects(main);
   else if(S.view==='project') renderProject(main);
   else if(S.view==='settings') renderSettings(main);
+  else if(S.view==='accounts') renderAccounts(main);
 }
 function renderHeader(){
   const hd=document.querySelector('header'); const week=weekOf(S.date); const t=today();
@@ -610,7 +625,7 @@ function renderHeader(){
     <div class="datebox"><div class="d">${S.view==='daily'?`<span class="dl">DATE:</span><span class="pill">${longDate(S.date)}</span>`:''}</div>
     ${showDays?`<div class="days"><button class="arrow" data-w="-1">‹</button>${week.map(d=>{const x=fromIso(d);return `<button data-d="${d}" class="${d===S.date?'on':''} ${d===t?'today':''}">${DOW[x.getDay()][0]}</button>`;}).join('')}<button class="arrow" data-w="1">›</button></div>`:''}
     </div></div>
-    <div class="nav">${['daily','projects'].map(v=>`<button data-v="${v}" class="${S.view===v||(v==='projects'&&S.view==='project')?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(' · ')}${BOARD?'':' · <button data-board="1">Board</button>'} · <button data-v="settings" class="${S.view==='settings'?'on':''}">Settings</button>
+    <div class="nav">${['daily','projects'].map(v=>`<button data-v="${v}" class="${S.view===v||(v==='projects'&&S.view==='project')?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(' · ')}${BOARD?'':' · <button data-board="1">Board</button>'} · <button data-v="settings" class="${S.view==='settings'||S.view==='accounts'?'on':''}">Settings</button>
     ${S.view==='daily'&&S.date!==t?` · <button data-today="1">Today</button>`:''}${BOARD?` · <button data-exit="1">Exit board</button>`:''}</div>`;
   const ex=hd.querySelector('[data-exit]'); if(ex) ex.onclick=()=>{ location.search=''; };
   const bb=hd.querySelector('[data-board]'); if(bb) bb.onclick=()=>{ location.search='?board'; };
@@ -626,17 +641,17 @@ async function goDate(d){ S.date=d; try{ await loadDay(); }catch(e){ fail(e); } 
 /* ---------------- daily ---------------- */
 function renderDaily(main){
   const L=layout();
-  const builders={priority:secPriority, schedule:secSchedule, todo:secTodo, shopping:secShopping, meals:secMeals, water:secWater, notes:secNotes};
+  const builders={priority:secPriority, schedule:secSchedule, inbox:secInbox, todo:secTodo, shopping:secShopping, meals:secMeals, water:secWater, notes:secNotes};
   if(isMobile()){
     main.innerHTML=''; const hiddenKeys=[];
-    for(const s of L){ if(!s.show){ hiddenKeys.push(s.key); continue; } const el=builders[s.key](); if(!s.open) el.classList.add('closed'); wireSection(el,s.key); main.appendChild(el); }
+    for(const s of L){ if(s.key==='inbox'&&!S.asst) continue; if(!s.show){ hiddenKeys.push(s.key); continue; } const el=builders[s.key](); if(!s.open) el.classList.add('closed'); wireSection(el,s.key); main.appendChild(el); }
     if(hiddenKeys.length){ const a=h(`<div class="addsec"><b>+ Add section</b></div>`); for(const k of hiddenKeys){ const b=h(`<button>${SECTIONS[k]}</button>`); b.onclick=()=>setLayout(k,{show:true}); a.appendChild(b);} main.appendChild(a); }
   } else {
     main.innerHTML='';
     const pr=secPriority(); pr.classList.add('prio'); main.appendChild(pr);
     const grid=h('<div class="grid"></div>'); const c1=h('<div class="col"></div>'), c2=h('<div class="col"></div>');
     if(BOARD){ c1.append(secTodo()); c2.append(secSchedule()); }
-    else { c1.append(secTodo(),secMeals(),secShopping()); c2.append(secSchedule(),secNotes()); }
+    else { if(S.asst&&layout().find(x=>x.key==='inbox').show) c1.append(secInbox()); c1.append(secTodo(),secMeals(),secShopping()); c2.append(secSchedule(),secNotes()); }
     grid.append(c1,c2); main.appendChild(grid);
     requestAnimationFrame(()=>{
       const t=c1.querySelector('section[data-key=todo]'); const body=t.querySelector('.body');
@@ -1483,6 +1498,7 @@ async function renderSettings(main){
   sec.querySelector('#outall').onclick=async()=>{ if(!confirm('Sign out on every device and app?')) return; await sb.auth.signOut({scope:'global'}); location.reload(); };
   sec.querySelector('#chpw').onclick=()=>changePasswordSheet(false);
   main.appendChild(sec);
+  if(S.asst){ const r=h('<div class="row"><div class="t">Email accounts</div><button class="btn sm sec">Open</button></div>'); r.querySelector('button').onclick=()=>{ S.view='accounts'; render(); }; sec.querySelector('.row').after(r); }
   // shared lists (daily)
   const mineLists=S.lists.filter(l=>!l.project_id&&l.owner_id===S.user.id);
   const sh=h(`<section><h2><span class="lbl">Sharing</span></h2><div class="body"></div></section>`); const b=sh.querySelector('.body');
@@ -1570,6 +1586,149 @@ function sheet(inner){
 }
 function closeSheet(){ document.querySelectorAll('.overlay').forEach(o=>o.remove()); }
 
+/* ---------------- Task AI Assistant (owner only) ---------------- */
+const ASST_LABEL={reply:['Reply','proj'],action:['Action','pri'],fyi:['FYI','src'],junk:['Junk','src']};
+const GMAIL_READ='https://www.googleapis.com/auth/gmail.readonly';
+async function loadAsst(){
+  if(DEMO) return;
+  try{
+    if(!S.asst&&!(await rpc('core_is_owner'))) return;
+    const cols='id,account_id,sender,subject,received_at,label,task,link', since=new Date(Date.now()-2*864e5).toISOString();
+    const [acc,want,rest,set]=await Promise.all([
+      sb.from('asst_accounts').select('id,provider,address,name,status,last_checked_at,last_error').order('created_at'),
+      sb.from('asst_items').select(cols).eq('state','new').in('label',['reply','action']).order('received_at',{ascending:false}).limit(200),
+      sb.from('asst_items').select(cols).eq('state','new').in('label',['fyi','junk']).gte('received_at',since).order('received_at',{ascending:false}).limit(200),
+      sb.from('asst_settings').select('start_hour,end_hour').maybeSingle()
+    ]);
+    for(const r of [acc,want,rest,set]) if(r.error) throw r.error;
+    S.asst={accounts:acc.data,want:want.data,rest:rest.data,hours:set.data||{start_hour:6,end_hour:22}};
+    render();
+  }catch(e){ console.error('assistant',e); }
+}
+function asstChecked(){ const t=S.asst.accounts.map(a=>a.last_checked_at).filter(Boolean).sort().pop(); return t?'Checked '+fmtTime(t):''; }
+function goAccounts(){ S.view='accounts'; render(); window.scrollTo(0,0); }
+function toastUndo(msg,undo){ document.querySelectorAll('.toast.un').forEach(t=>t.remove()); const t=h(`<div class="toast un"><span>${esc(msg)}</span><button>Undo</button></div>`);
+  t.querySelector('button').onclick=()=>{ t.remove(); undo(); }; document.body.appendChild(t); setTimeout(()=>t.remove(),6000); }
+function asstTake(id){ for(const k of ['want','rest']) S.asst[k]=S.asst[k].filter(x=>x.id!==id); render(); }
+async function asstDo(id,call,args,msg){
+  asstTake(id);
+  if(DEMO){ if(call==='asst_item_add'){ const l=args.p_list||dailyTodoList().id; await addItem(l,args.p_title,{source:'Email',due_date:args.p_due||null}); } toast(msg); return; }
+  try{ await rpc(call,args); if(call==='asst_item_add') await refreshItems();
+    toastUndo(msg,async()=>{ try{ await rpc('asst_item_undo',{p_item:id}); await refreshItems(); await loadAsst(); }catch(e){ fail(e); } }); }
+  catch(e){ fail(e); await loadAsst(); }
+}
+function asstRow(m){
+  const [lab,cls]=ASST_LABEL[m.label];
+  const r=h(`<div class="row amail"><button class="box" aria-label="Add to To Do: ${esc(m.task)}"></button><button class="t">${esc(m.task)}<span class="roll">${esc(m.sender)}</span></button><span class="tag ${cls}">${lab}</span><a class="go" href="${esc(m.link)}" target="_blank" rel="noopener" aria-label="Open the email from ${esc(m.sender)}">↗</a></div>`);
+  r.querySelector('.box').onclick=()=>asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:m.task},'Added to To Do List');
+  r.querySelector('.t').onclick=()=>asstSheet(m);
+  return r;
+}
+function secInbox(){
+  const a=S.asst, n=a.want.length;
+  const sec=h(`<section data-key="inbox">${secHead('inbox',`<span class="sum">${asstChecked()}</span><button class="act" data-acc>Accounts</button>`)}<div class="body"></div></section>`);
+  if(n) sec.querySelector('.lbl').insertAdjacentHTML('beforeend',` <span class="count">${n}</span>`);
+  sec.querySelector('[data-acc]').onclick=goAccounts;
+  const b=sec.querySelector('.body');
+  const bad=a.accounts.filter(x=>x.status==='signin');
+  if(bad.length){ const r=h(`<div class="row amail"><span class="adot bad"></span><button class="t">${esc(bad.map(x=>x.name).join(', '))}: sign in again</button></div>`); r.querySelector('.t').onclick=goAccounts; b.appendChild(r); }
+  if(!a.accounts.length) b.appendChild(h('<div class="empty">No mailboxes yet. Open Accounts to add one.</div>'));
+  else if(!n) b.appendChild(h('<div class="empty">Nothing to pick.</div>'));
+  for(const m of a.want) b.appendChild(asstRow(m));
+  if(a.rest.length){
+    const f=h(`<button class="row afold ${S.asstMore?'open':''}" aria-expanded="${S.asstMore}"><span class="chev"></span><span class="t" style="text-align:left">FYI and junk</span>${a.rest.length}</button>`);
+    f.onclick=()=>{ S.asstMore=!S.asstMore; render(); }; b.appendChild(f);
+    if(S.asstMore) for(const m of a.rest) b.appendChild(asstRow(m));
+  }
+  return sec;
+}
+function asstPlaces(){ // the daily list first, then every project list you can add to
+  const out=[], d=dailyTodoList(); if(d) out.push([d.id,'To Do List']);
+  for(const p of S.projects) { const ls=projectLists(p.id); for(const l of ls) out.push([l.id,ls.length>1?p.name+' › '+l.name:p.name]); }
+  return out;
+}
+function asstSheet(m){
+  const acc=S.asst.accounts.find(x=>x.id===m.account_id), places=asstPlaces();
+  const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>
+    <label for="as-t">Task</label><input type="text" id="as-t" value="${esc(m.task)}">
+    <label for="as-l">Add to</label><select id="as-l">${places.map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>
+    <label for="as-d">Due (optional)</label><input type="date" id="as-d">
+    <div class="actions"><button class="btn sec" id="as-x">Dismiss</button><a class="btn sec" style="text-decoration:none" href="${esc(m.link)}" target="_blank" rel="noopener">Open email</a><span style="flex:1"></span><button class="btn" id="as-ok">Add</button></div>`);
+  sh.querySelector('#as-x').onclick=()=>{ closeSheet(); asstDo(m.id,'asst_item_dismiss',{p_item:m.id},'Dismissed. The email is untouched.'); };
+  sh.querySelector('#as-ok').onclick=()=>{ const l=sh.querySelector('#as-l'), title=sh.querySelector('#as-t').value.trim()||m.task, due=sh.querySelector('#as-d').value||null;
+    const place=l.options[l.selectedIndex]?.text||'To Do List', id=l.value; closeSheet(); asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:title,p_list:id||null,p_due:due},'Added to '+place); };
+}
+function renderAccounts(main){
+  main.innerHTML='';
+  if(!S.asst){ main.appendChild(h('<div class="empty">Loading…</div>')); return; }
+  const sec=h(`<section><h2><span class="lbl">Accounts</span><button class="act" data-new>+ Add mailbox</button></h2><div class="body"></div></section>`), b=sec.querySelector('.body');
+  sec.querySelector('[data-new]').onclick=addMailbox;
+  if(!S.asst.accounts.length) b.appendChild(h('<div class="empty">No mailboxes yet.</div>'));
+  for(const a of S.asst.accounts){
+    const again=a.status==='signin', err=!again&&a.last_error;
+    const r=h(`<div class="row amail"><span class="adot ${again||err?'bad':''}"></span><span class="t">${esc(a.name)}<span class="roll">${a.provider==='gmail'?'Gmail':'Outlook'}</span></span>${again?'<button class="tag urg">Sign in again</button>':err?'<span class="tag urg">Check failed</span>':`<span class="roll">${a.last_checked_at?fmtTime(a.last_checked_at):'Not yet'}</span>`}<button class="more" aria-label="Options for ${esc(a.name)}">⋯</button></div>`);
+    if(again) r.querySelector('.urg').onclick=()=>mailSignIn(a.name,a.address);
+    r.querySelector('.more').onclick=()=>mailboxMenu(a);
+    b.appendChild(r);
+  }
+  b.appendChild(h('<div class="row amail" style="color:var(--mute)"><span class="adot off"></span><span class="t">Auburn<span class="roll">Outlook</span></span><span class="roll">Later</span></div>'));
+  main.appendChild(sec);
+  const H=S.asst.hours, lab=x=>(x%12||12)+(x<12?' AM':' PM'), opts=(from,to,v)=>{ let o=''; for(let i=from;i<=to;i++) o+=`<option value="${i}" ${i===v?'selected':''}>${lab(i)}</option>`; return o; };
+  const c=h(`<section class="settings"><h2><span class="lbl">Checks</span><span class="sum">Every 15 minutes</span></h2><div class="row"><div class="t">Hours <span class="roll">Central</span></div><select id="ah-s" aria-label="Start">${opts(4,11,H.start_hour)}</select> to <select id="ah-e" aria-label="End">${opts(12,23,H.end_hour)}</select></div></section>`);
+  const save=async()=>{ H.start_hour=Number(c.querySelector('#ah-s').value); H.end_hour=Number(c.querySelector('#ah-e').value); if(DEMO) return;
+    const {error}=await sb.from('asst_settings').upsert({owner_id:S.user.id,...H,updated_at:new Date().toISOString()}); if(error) fail(error); else toast('Saved'); };
+  c.querySelectorAll('select').forEach(x=>x.onchange=save);
+  main.appendChild(c);
+}
+function addMailbox(){
+  const sh=sheet(`<h3>Add mailbox</h3><div style="color:var(--mute);font-size:13px">You sign in on Google's own page. The assistant can read mail only. It can't send, move or delete.</div>
+    <label for="am-n">Name it</label><input type="text" id="am-n" maxlength="60" placeholder="Personal">
+    <button class="btn sec abtn" id="am-g">Sign in with Google</button><button class="btn sec abtn" disabled>Microsoft is coming next</button>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button></div>`);
+  sh.querySelector('#am-g').onclick=()=>mailSignIn(sh.querySelector('#am-n').value.trim());
+}
+function mailSignIn(name,address){
+  if(DEMO){ closeSheet(); toast('Opens Google sign-in'); return; }
+  const state='asst.'+crypto.randomUUID();
+  sessionStorage.setItem('asst_oauth',JSON.stringify({state,name:name||''}));
+  const p=new URLSearchParams({client_id:GOOGLE_CLIENT_ID,redirect_uri:location.origin,response_type:'code',scope:GMAIL_READ,access_type:'offline',prompt:'consent select_account',state,...(address?{login_hint:address}:{})});
+  location.href='https://accounts.google.com/o/oauth2/v2/auth?'+p;
+}
+async function handleMailReturn(q){
+  let saved=null; try{ saved=JSON.parse(sessionStorage.getItem('asst_oauth')||'null'); }catch{} sessionStorage.removeItem('asst_oauth');
+  history.replaceState(null,'',location.pathname);
+  if(!saved||saved.state!==q.get('state')){ toast('That sign-in expired. Try adding the mailbox again.'); return; }
+  S.view='accounts';
+  if(!q.get('code')){ toast('Mailbox not added'); return; }
+  try{
+    const d=await fn('asst-connect',{action:'exchange',code:q.get('code'),name:saved.name});
+    toast('Mailbox added. Checking it now…');
+    checkMailbox(d.account_id);
+  }catch(e){ console.error(e); setTimeout(()=>sheet(`<h3>Mailbox not added</h3><div style="font-size:14px">${esc(e?.message||String(e))}</div><div class="actions"><button class="btn" data-close>OK</button></div>`),300); }
+}
+async function checkMailbox(id){
+  if(DEMO){ toast('Checked'); return; }
+  try{ const r=await fn('asst-sync',{account_id:id}); toast(r.busy?'Already checking':`${r.emails} new email${r.emails===1?'':'s'}, ${r.tasks} to pick from`); }catch(e){ fail(e); }
+  await loadAsst();
+}
+function mailboxMenu(a){
+  const sh=sheet(`<h3>${esc(a.name)}</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(a.address)}${a.last_error?`<br><span style="color:var(--urgent)">${esc(a.last_error)}</span>`:''}</div>
+    <label for="mm-n">Name</label><input type="text" id="mm-n" maxlength="60" value="${esc(a.name)}">
+    ${a.status==='ok'?'<button class="btn sec abtn" id="mm-c">Check now</button>':'<button class="btn sec abtn" id="mm-s">Sign in again</button>'}<button class="btn sec abtn" id="mm-r" style="color:var(--urgent)">Remove mailbox</button>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="mm-ok">Save</button></div>`);
+  const c=sh.querySelector('#mm-c'); if(c) c.onclick=()=>{ closeSheet(); toast('Checking…'); checkMailbox(a.id); };
+  const s=sh.querySelector('#mm-s'); if(s) s.onclick=()=>mailSignIn(a.name,a.address);
+  sh.querySelector('#mm-r').onclick=async()=>{ if(!confirm(`Remove ${a.name}? Its suggestions go away. Tasks you already added stay, and the mailbox itself isn't touched.`)) return; closeSheet();
+    if(DEMO){ S.asst.accounts=S.asst.accounts.filter(x=>x!==a); render(); return; }
+    const {error}=await sb.from('asst_accounts').delete().eq('id',a.id); if(error) fail(error); else toast(a.name+' removed'); await loadAsst(); };
+  sh.querySelector('#mm-ok').onclick=async()=>{ const name=sh.querySelector('#mm-n').value.trim(); closeSheet(); if(!name||name===a.name) return; a.name=name; render(); if(DEMO) return;
+    const {error}=await sb.from('asst_accounts').update({name}).eq('id',a.id); if(error) fail(error); };
+}
+function demoAsst(){ const t=S.date+'T21:38:00', L='https://mail.google.com/'; return {hours:{start_hour:6,end_hour:22},
+  accounts:[{id:'a1',provider:'gmail',address:'me@example.com',name:'Personal',status:'ok',last_checked_at:t},{id:'a2',provider:'gmail',address:'office@example.com',name:'Church',status:'signin',last_checked_at:t}],
+  want:[{id:'m1',account_id:'a1',sender:'Dana Pruitt',subject:'Still good for Thursday at 4?',received_at:t,label:'reply',task:'Confirm Thursday showing',link:L},{id:'m2',account_id:'a2',sender:'Oakline Supply',subject:'W-9 needed',received_at:t,label:'action',task:'Send W-9 to vendor',link:L}],
+  rest:[{id:'m3',account_id:'a1',sender:'Parcel service',subject:'Delivered',received_at:t,label:'fyi',task:'Package left at front door',link:L}]}; }
+
 /* ---------------- demo data (?demo=1) ---------------- */
 function demoRangeEvents(n){ const out=[...(S.events[S.date]||[])]; for(let i=1;i<=n;i+=3){ const d=addDays(S.date,i); out.push({id:'r'+i,calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:i%2?'Task - Renew tag for the truck':'Parent night at school',start:d+'T17:00:00',end:d+'T18:00:00'}); } return out; }
 function demoState(){
@@ -1595,7 +1754,7 @@ function demoState(){
   const L=id=>S.lists.find(l=>l.id===id), P=id=>S.projects.find(p=>p.id===id);
   S.top=[...S.items.filter(i=>!i.done&&(i.urgent||i.priority||(L(i.list_id).project_id&&i.due_date))).map(i=>({...i,kind:'item',list_kind:L(i.list_id).kind,list_name:L(i.list_id).name,project_name:P(L(i.list_id).project_id)?.name})),
     ...S.links.map(l=>({id:l.google_event_id,kind:'calendar',title:l.title,urgent:l.urgent,priority:l.priority,due_date:d}))];
-  S.shopTab='L2';
+  S.shopTab='L2'; S.asst=demoAsst();
 }
 function demoRecipe(t){ return {title:t,servings:4,time_minutes:30,ingredients:[{item:'chicken thighs',amount:'1.5 lb'},{item:'bell peppers',amount:'3'},{item:'onion',amount:'1 large'},{item:'tortillas',amount:'8'},{item:'fajita seasoning',amount:'2 tbsp'},{item:'sour cream',amount:'1 cup'}],steps:['Slice chicken, peppers and onion.','Toss chicken in seasoning.','Sear chicken in a hot skillet 6–7 min.','Add peppers and onion, cook 5 min.','Warm tortillas and serve.']}; }
 
@@ -1625,14 +1784,14 @@ window.addEventListener('focus',refreshOnReturn);
 let lastRefresh=0;
 async function refreshOnReturn(){ // coming back to the tab/app: pull fresh numbers (Budget line, tasks, calendar) — at most once a minute
   if(!S.user||DEMO||Date.now()-lastRefresh<60000) return; lastRefresh=Date.now();
-  try{ await loadDay(); }catch{} loadBudget(); if(S.gconnected) loadEvents(S.date,true); render();
+  try{ await loadDay(); }catch{} loadBudget(); loadAsst(); if(S.gconnected) loadEvents(S.date,true); render();
 }
 
 /* ---------------- daily refresh (every page) ---------------- */
 // Every 5 minutes: fresh tasks, calendar and Budget numbers. At midnight: if you were looking at "today", move to the new day.
 let _today=today();
-setInterval(async()=>{ if(!S.user||DEMO) return; try{ await loadDay(); }catch{} if(S.gconnected) loadEvents(S.date,true); loadBudget(); render(); },5*60*1000);
-setInterval(()=>{ const t=today(); if(t!==_today){ const wasToday=S.date===_today; _today=t; if(S.user&&(wasToday||BOARD)&&S.view!=='settings') goDate(t); } },30000);
+setInterval(async()=>{ if(!S.user||DEMO) return; try{ await loadDay(); }catch{} if(S.gconnected) loadEvents(S.date,true); loadBudget(); loadAsst(); render(); },5*60*1000);
+setInterval(()=>{ const t=today(); if(t!==_today){ const wasToday=S.date===_today; _today=t; if(S.user&&(wasToday||BOARD)&&S.view!=='settings'&&S.view!=='accounts') goDate(t); } },30000);
 
 /* ---------------- board timers, keys, quick add ---------------- */
 if(BOARD){
