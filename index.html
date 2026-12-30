@@ -48,7 +48,7 @@
 
   TASK AI ASSISTANT (build 46): owner only. Inbox section = tasks suggested from email (asst_items); checking one calls
   asst_item_add and it becomes a normal To Do item tagged Email. Accounts screen = asst_accounts; adding a Gmail mailbox
-  goes through Google's read-only sign-in and asst-connect. asst-sync runs every 15 minutes on the server. Everyone else
+  goes through Google's or Microsoft's read-only sign-in and asst-connect. asst-sync runs every 15 minutes on the server. Everyone else
   gets no rows and sees no Inbox. Never shown in board mode. Spec: Task AI Assistant - Spec v0.1.
 
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
@@ -385,8 +385,7 @@ select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .amail .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;padding:4px 0}
 .amail .go,.amail .more{color:var(--chev);font-size:17px;padding:6px 4px;margin:0 -4px;line-height:1;text-decoration:none}
 .amail .box{padding:0}.amail .box::before{content:"";position:absolute;inset:-9px}
-.afold{width:100%;font-size:13px;color:var(--mute);cursor:pointer}
-.afold .chev{display:block;width:8px;height:8px;transform:rotate(-45deg);margin:0 3px}.afold.open .chev{transform:rotate(45deg)}
+.grp.donerow.inlist{padding-left:30px}
 .adot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.adot.bad{background:var(--urgent)}.adot.off{background:none;border:1.5px solid var(--box)}
 .toast.un{display:flex;gap:14px;align-items:center;max-width:92vw}.toast.un button{font-weight:600;text-decoration:underline}
 .abtn{width:100%;margin-top:8px;text-align:center}.abtn:disabled{opacity:.5;cursor:default}
@@ -402,7 +401,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 46;
+const BUILD = 48;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -449,7 +448,7 @@ const S = {
   user:null, view:'daily', date: today(), week:null, settings:null,
   lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
   top:[], events:{}, calendars:null, gconnected:false, links:[],
-  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[], reorder:{}, asst:null, asstMore:false
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[], reorder:{}, asst:null
 };
 const SECTIONS = {priority:'Top Priority', schedule:'Schedule', inbox:'Inbox', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
 const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
@@ -609,14 +608,22 @@ function renderApp(){
   app.innerHTML='<div class="page"><header></header><div id="main"></div></div>';
   render();
 }
+/* Every redraw empties the page for a moment, and an empty page snaps back to the top. So hold the page's height while it
+   is rebuilt and put the scroll back where it was. A different screen starts at the top; Daily and Projects reopen where
+   you left them. */
+const drawn={place:'',run:0,at:{}};
 function render(){
   const main=document.getElementById('main'); if(!main) return;
+  const place=S.view+(S.view==='project'?':'+S.project:''), y=window.scrollY, same=place===drawn.place, run=++drawn.run;
+  if(!same) drawn.at[drawn.place]=y;
+  const to=same?y:['daily','projects'].includes(S.view)?drawn.at[place]||0:0;
+  main.style.minHeight=same?main.offsetHeight+'px':'';
+  drawn.place=place;
   renderHeader();
-  if(S.view==='daily') renderDaily(main);
-  else if(S.view==='projects') renderProjects(main);
-  else if(S.view==='project') renderProject(main);
-  else if(S.view==='settings') renderSettings(main);
-  else if(S.view==='accounts') renderAccounts(main);
+  const late={daily:renderDaily,projects:renderProjects,project:renderProject,settings:renderSettings,accounts:renderAccounts}[S.view](main);
+  if(run!==drawn.run) return; // drawing sent us to another screen
+  window.scrollTo(0,to);
+  Promise.resolve(late).catch(console.error).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{ if(run===drawn.run) main.style.minHeight=''; })));
 }
 function renderHeader(){
   const hd=document.querySelector('header'); const week=weekOf(S.date); const t=today();
@@ -1606,7 +1613,9 @@ async function loadAsst(){
   }catch(e){ console.error('assistant',e); }
 }
 function asstChecked(){ const t=S.asst.accounts.map(a=>a.last_checked_at).filter(Boolean).sort().pop(); return t?'Checked '+fmtTime(t):''; }
-function goAccounts(){ S.view='accounts'; render(); window.scrollTo(0,0); }
+function goAccounts(){ S.view='accounts'; render(); }
+function boxOpen(k){ try{ return localStorage.getItem('todo.box.'+k)==='1'; }catch(e){ return false; } }
+function setBoxOpen(k,v){ try{ localStorage.setItem('todo.box.'+k,v?'1':'0'); }catch(e){} }
 function toastUndo(msg,undo){ document.querySelectorAll('.toast.un').forEach(t=>t.remove()); const t=h(`<div class="toast un"><span>${esc(msg)}</span><button>Undo</button></div>`);
   t.querySelector('button').onclick=()=>{ t.remove(); undo(); }; document.body.appendChild(t); setTimeout(()=>t.remove(),6000); }
 function asstTake(id){ for(const k of ['want','rest']) S.asst[k]=S.asst[k].filter(x=>x.id!==id); render(); }
@@ -1633,12 +1642,17 @@ function secInbox(){
   const bad=a.accounts.filter(x=>x.status==='signin');
   if(bad.length){ const r=h(`<div class="row amail"><span class="adot bad"></span><button class="t">${esc(bad.map(x=>x.name).join(', '))}: sign in again</button></div>`); r.querySelector('.t').onclick=goAccounts; b.appendChild(r); }
   if(!a.accounts.length) b.appendChild(h('<div class="empty">No mailboxes yet. Open Accounts to add one.</div>'));
-  else if(!n) b.appendChild(h('<div class="empty">Nothing to pick.</div>'));
-  for(const m of a.want) b.appendChild(asstRow(m));
-  if(a.rest.length){
-    const f=h(`<button class="row afold ${S.asstMore?'open':''}" aria-expanded="${S.asstMore}"><span class="chev"></span><span class="t" style="text-align:left">FYI and junk</span>${a.rest.length}</button>`);
-    f.onclick=()=>{ S.asstMore=!S.asstMore; render(); }; b.appendChild(f);
-    if(S.asstMore) for(const m of a.rest) b.appendChild(asstRow(m));
+  else if(!n&&!a.rest.length) b.appendChild(h('<div class="empty">Nothing to pick.</div>'));
+  // one fold per mailbox, each with its own FYI and junk at the end; with one mailbox there's nothing to group
+  const fold=(cls,key,label,count,rows)=>{ const open=boxOpen(key);
+    const f=h(`<div class="grp ${cls} ${open?'':'closed'}" role="button" aria-expanded="${open}"><span class="chev"></span><div class="t">${esc(label)}</div><span class="count">${count}</span></div>`);
+    f.onclick=()=>{ setBoxOpen(key,!open); render(); }; b.appendChild(f); if(open) rows(); };
+  const one=a.accounts.length===1;
+  for(const x of a.accounts){
+    const want=a.want.filter(m=>m.account_id===x.id), rest=a.rest.filter(m=>m.account_id===x.id); if(!want.length&&!rest.length) continue;
+    const put=m=>{ const r=asstRow(m); if(!one) r.classList.add('inlist'); b.appendChild(r); };
+    const rows=()=>{ want.forEach(put); if(rest.length) fold('donerow'+(one?'':' inlist'),x.id+'.rest','FYI and junk',rest.length,()=>rest.forEach(put)); };
+    if(one) rows(); else fold('',x.id,x.name,want.length,rows);
   }
   return sec;
 }
@@ -1666,8 +1680,8 @@ function renderAccounts(main){
   if(!S.asst.accounts.length) b.appendChild(h('<div class="empty">No mailboxes yet.</div>'));
   for(const a of S.asst.accounts){
     const again=a.status==='signin', err=!again&&a.last_error;
-    const r=h(`<div class="row amail"><span class="adot ${again||err?'bad':''}"></span><span class="t">${esc(a.name)}<span class="roll">${a.provider==='gmail'?'Gmail':'Outlook'}</span></span>${again?'<button class="tag urg">Sign in again</button>':err?'<span class="tag urg">Check failed</span>':`<span class="roll">${a.last_checked_at?fmtTime(a.last_checked_at):'Not yet'}</span>`}<button class="more" aria-label="Options for ${esc(a.name)}">⋯</button></div>`);
-    if(again) r.querySelector('.urg').onclick=()=>mailSignIn(a.name,a.address);
+    const r=h(`<div class="row amail"><span class="adot ${again||err?'bad':''}"></span><span class="t">${esc(a.name)}<span class="roll">${a.provider==='gmail'?'Gmail':'Outlook'}</span></span>${again?'<button class="tag urg">Sign in again</button>':err?'<span class="tag urg">Check failed</span>':`<span class="roll">${S.asstBusy===a.id||!a.last_checked_at?'Checking…':fmtTime(a.last_checked_at)}</span>`}<button class="more" aria-label="Options for ${esc(a.name)}">⋯</button></div>`);
+    if(again) r.querySelector('.urg').onclick=()=>mailSignIn(a.provider,a.name,a.address);
     r.querySelector('.more').onclick=()=>mailboxMenu(a);
     b.appendChild(r);
   }
@@ -1681,16 +1695,21 @@ function renderAccounts(main){
   main.appendChild(c);
 }
 function addMailbox(){
-  const sh=sheet(`<h3>Add mailbox</h3><div style="color:var(--mute);font-size:13px">You sign in on Google's own page. The assistant can read mail only. It can't send, move or delete.</div>
+  const sh=sheet(`<h3>Add mailbox</h3><div style="color:var(--mute);font-size:13px">You sign in on Google's or Microsoft's own page. The assistant can read mail only. It can't send, move or delete.</div>
     <label for="am-n">Name it</label><input type="text" id="am-n" maxlength="60" placeholder="Personal">
-    <button class="btn sec abtn" id="am-g">Sign in with Google</button><button class="btn sec abtn" disabled>Microsoft is coming next</button>
+    <button class="btn sec abtn" id="am-g">Sign in with Google</button><button class="btn sec abtn" id="am-m">Sign in with Microsoft</button>
     <div class="actions"><button class="btn sec" data-close>Cancel</button></div>`);
-  sh.querySelector('#am-g').onclick=()=>mailSignIn(sh.querySelector('#am-n').value.trim());
+  for(const [id,p] of [['#am-g','gmail'],['#am-m','outlook']]) sh.querySelector(id).onclick=()=>mailSignIn(p,sh.querySelector('#am-n').value.trim());
 }
-function mailSignIn(name,address){
-  if(DEMO){ closeSheet(); toast('Opens Google sign-in'); return; }
+const MS_READ='offline_access User.Read Mail.Read';
+async function mailSignIn(provider,name,address){
+  const ms=provider==='outlook';
+  if(DEMO){ closeSheet(); toast(`Opens ${ms?'Microsoft':'Google'} sign-in`); return; }
+  let msId=null;
+  if(ms){ try{ msId=(await fn('asst-connect',{action:'setup'})).microsoft; }catch(e){ fail(e); return; } if(!msId){ toast("Microsoft sign-in isn't set up yet"); return; } }
   const state='asst.'+crypto.randomUUID();
-  sessionStorage.setItem('asst_oauth',JSON.stringify({state,name:name||''}));
+  sessionStorage.setItem('asst_oauth',JSON.stringify({state,provider,name:name||''}));
+  if(ms){ location.href='https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?'+new URLSearchParams({client_id:msId,redirect_uri:location.origin,response_type:'code',response_mode:'query',scope:MS_READ,prompt:'select_account',state,...(address?{login_hint:address}:{})}); return; }
   const p=new URLSearchParams({client_id:GOOGLE_CLIENT_ID,redirect_uri:location.origin,response_type:'code',scope:GMAIL_READ,access_type:'offline',prompt:'consent select_account',state,...(address?{login_hint:address}:{})});
   location.href='https://accounts.google.com/o/oauth2/v2/auth?'+p;
 }
@@ -1699,17 +1718,21 @@ async function handleMailReturn(q){
   history.replaceState(null,'',location.pathname);
   if(!saved||saved.state!==q.get('state')){ toast('That sign-in expired. Try adding the mailbox again.'); return; }
   S.view='accounts';
-  if(!q.get('code')){ toast('Mailbox not added'); return; }
+  if(!q.get('code')){
+    if(q.get('error')&&saved.provider==='outlook') setTimeout(()=>sheet(`<h3>Mailbox not added</h3><div style="font-size:14px">Microsoft stopped the sign-in. If it asked for an admin's approval, that organization's admin has to approve the app first.</div><div style="color:var(--mute);font-size:12px;margin-top:8px;overflow-wrap:anywhere">${esc((q.get('error_description')||q.get('error')).split(/[\r\n]/)[0].slice(0,300))}</div><div class="actions"><button class="btn" data-close>OK</button></div>`),300);
+    else toast('Mailbox not added');
+    return; }
   try{
-    const d=await fn('asst-connect',{action:'exchange',code:q.get('code'),name:saved.name});
+    const d=await fn('asst-connect',{action:'exchange',provider:saved.provider||'gmail',code:q.get('code'),name:saved.name});
     toast('Mailbox added. Checking it now…');
     checkMailbox(d.account_id);
   }catch(e){ console.error(e); setTimeout(()=>sheet(`<h3>Mailbox not added</h3><div style="font-size:14px">${esc(e?.message||String(e))}</div><div class="actions"><button class="btn" data-close>OK</button></div>`),300); }
 }
 async function checkMailbox(id){
   if(DEMO){ toast('Checked'); return; }
+  S.asstBusy=id; if(S.asst&&!S.asst.accounts.some(a=>a.id===id)) await loadAsst(); else render();
   try{ const r=await fn('asst-sync',{account_id:id}); toast(r.busy?'Already checking':`${r.emails} new email${r.emails===1?'':'s'}, ${r.tasks} to pick from`); }catch(e){ fail(e); }
-  await loadAsst();
+  S.asstBusy=null; await loadAsst();
 }
 function mailboxMenu(a){
   const sh=sheet(`<h3>${esc(a.name)}</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(a.address)}${a.last_error?`<br><span style="color:var(--urgent)">${esc(a.last_error)}</span>`:''}</div>
@@ -1717,7 +1740,7 @@ function mailboxMenu(a){
     ${a.status==='ok'?'<button class="btn sec abtn" id="mm-c">Check now</button>':'<button class="btn sec abtn" id="mm-s">Sign in again</button>'}<button class="btn sec abtn" id="mm-r" style="color:var(--urgent)">Remove mailbox</button>
     <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="mm-ok">Save</button></div>`);
   const c=sh.querySelector('#mm-c'); if(c) c.onclick=()=>{ closeSheet(); toast('Checking…'); checkMailbox(a.id); };
-  const s=sh.querySelector('#mm-s'); if(s) s.onclick=()=>mailSignIn(a.name,a.address);
+  const s=sh.querySelector('#mm-s'); if(s) s.onclick=()=>mailSignIn(a.provider,a.name,a.address);
   sh.querySelector('#mm-r').onclick=async()=>{ if(!confirm(`Remove ${a.name}? Its suggestions go away. Tasks you already added stay, and the mailbox itself isn't touched.`)) return; closeSheet();
     if(DEMO){ S.asst.accounts=S.asst.accounts.filter(x=>x!==a); render(); return; }
     const {error}=await sb.from('asst_accounts').delete().eq('id',a.id); if(error) fail(error); else toast(a.name+' removed'); await loadAsst(); };
