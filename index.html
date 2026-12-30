@@ -53,6 +53,14 @@
   Build 49: the Inbox reads the view asst_inbox. pick = offered as a task; why = the reason it is skipped (sender, budget
   or app). Build 50: Select in the Inbox skips several senders at once. Skipped senders are in asst_skips; the Budget switch is asst_settings.skip_budget. A skip always sticks.
 
+  FEEDBACK (build 52): owner only. The corner button opens a note box; Send saves the note as a normal To Do item on that
+  site's list, tagged Feedback (todo_items.source = 'Feedback'), titled "note — site, page". No table of its own.
+  Other sites open ?feedback=<key in FB_SITES>&page=<page name>, which opens the same box. Nothing saves until Send.
+  Page is a screen name only: never pass a full address (it can carry a sign-in code) or anything shown on the page.
+
+  FIXES (build 53): boot() lets the sign-in library read a Google, confirmation or reset link before the address is cleaned.
+  The daily To Do goes by the day on this device (localDay), not UTC, so evening tasks show and check off on the right day.
+
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
 -->
@@ -390,6 +398,10 @@ select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .grp.donerow.inlist{padding-left:30px}
 .adot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.adot.bad{background:var(--urgent)}.adot.off{background:none;border:1.5px solid var(--box)}
 section.picking{overflow:visible}.selbar{position:sticky;z-index:2;bottom:0;display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--card);border-top:1px solid var(--line);font-size:13px;color:var(--mute)}.selbar span{flex:1}.btn[disabled]{opacity:.45}
+.fb{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--card);color:var(--accent);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.18);z-index:40}
+.fb svg{width:21px;height:21px}
+body.hasfb .page{padding-bottom:72px}
+.fbnote{font-size:13px;color:var(--mute);margin-top:8px}
 .toast.un{display:flex;gap:14px;align-items:center;max-width:92vw}.toast.un button{font-weight:600;text-decoration:underline}
 .why{background:var(--src-bg);border-radius:8px;padding:9px 11px;margin-top:8px;font-size:13px}.why .act{color:var(--accent);font-size:13px;font-weight:600}
 .skipset .t small{display:block;font-size:12px;color:var(--mute);line-height:1.3}.skipset .t{padding:6px 0;overflow:hidden;text-overflow:ellipsis}
@@ -406,7 +418,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 51;
+const BUILD = 53;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -481,13 +493,14 @@ async function fn(name,body){
   if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.status=r.status; throw e; }
   return d;
 }
-function sinceLabel(created, sel){ const c=created.slice(0,10); if(c>=sel) return ''; const d=fromIso(c); const diff=(fromIso(sel)-d)/864e5; return diff<7?'since '+DOW[d.getDay()].slice(0,3):'since '+(d.getMonth()+1)+'/'+d.getDate(); }
+function localDay(ts){ return ts?iso(new Date(ts)):''; }   // the day on this device's clock; the database sends times in UTC
+function sinceLabel(created, sel){ const c=localDay(created); if(c>=sel) return ''; const d=fromIso(c); const diff=(fromIso(sel)-d)/864e5; return diff<7?'since '+DOW[d.getDay()].slice(0,3):'since '+(d.getMonth()+1)+'/'+d.getDate(); }
 
 /* ---------------- auth ---------------- */
 async function boot(){
+  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); handleQuickAddParam(); feedbackInit(); return; }
+  const {data:{session}}=await sb.auth.getSession();   // reads the sign-in out of the address first, so the address is cleaned after it
   if(location.hash.includes('access_token=')) history.replaceState(null,'',location.pathname+location.search);
-  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); handleQuickAddParam(); return; }
-  const {data:{session}}=await sb.auth.getSession();
   if(!session){ renderAuth(); return; }
   S.user=session.user;
   await afterLogin();
@@ -529,6 +542,7 @@ async function afterLogin(){
     if(!S.lists.length&&!S.projects.length){ renderWaiting(); return; }   // gate passed but nothing to show yet
     renderApp();
     handleQuickAddParam();
+    feedbackInit();
   }catch(e){ console.error(e); renderWaiting('Could not load Daily Planner: '+(e?.message||e)); }
 }
 function renderWaiting(err){
@@ -795,9 +809,9 @@ function secTodo(){
   const b=sec.querySelector('.body');
   if(list){
     const mine=S.items.filter(i=>i.list_id===list.id);
-    const open=mine.filter(i=>!i.done&&(!i.due_date||i.due_date<=S.date)&&i.created_at.slice(0,10)<=S.date);
+    const open=mine.filter(i=>!i.done&&(!i.due_date||i.due_date<=S.date)&&localDay(i.created_at)<=S.date);
     const later=mine.filter(i=>!i.done&&i.due_date&&i.due_date>S.date).sort((a,b)=>a.due_date.localeCompare(b.due_date));
-    const doneToday=mine.filter(i=>i.done&&(i.done_at||'').slice(0,10)===S.date);
+    const doneToday=mine.filter(i=>i.done&&localDay(i.done_at)===S.date);
     open.sort(byOrder);
     for(const it of open) b.appendChild(itemRow(it,{rollover:true}));
     for(const r of kwLines('todo')) b.appendChild(r);
@@ -1944,6 +1958,57 @@ function handleQuickAddParam(){
   const txt=[PARAMS.get('title'),PARAMS.get('text'),PARAMS.get('url')].filter(Boolean).join(' ').trim();
   history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
   quickAdd(txt);
+}
+
+/* ---------------- feedback button (owner only) ---------------- */
+// key: [name shown, planner project, project list (blank = the project's first list), 1 = remind to leave names out]
+const FB_SITES={
+  planner:['Daily Planner','To-Do App'], budget:['Budget','Budget App'], card:['Digital Card','Digital Card'],
+  turnerjones:['turnerjonesmgmt.com','Turner Jones Management Group','Websites'], withturner:['withturner.com','Turner Jones Management Group','Websites'],
+  clients:['Client portal','Turner Jones Management Group','Client portal'], church:['Church Members Portal','Greater Peace MBC – IT','Members Portal',1],
+  cdc:['CDC portal','Greater Peace CDC','Portal',1], gametown:['Game Town Square','Game Town Square']
+};
+// Opened from another site: keep the site and page through a sign-in, and take them out of the address.
+if(PARAMS.has('feedback')){
+  try{ sessionStorage.setItem('todo.fb',JSON.stringify({k:PARAMS.get('feedback'),p:PARAMS.get('page')||'',at:Date.now()})); }catch(e){}
+  history.replaceState(null,'',location.pathname);
+}
+async function feedbackInit(){
+  let from=null; try{ from=JSON.parse(sessionStorage.getItem('todo.fb')); sessionStorage.removeItem('todo.fb'); }catch(e){}
+  if(BOARD) return;
+  try{ if(!DEMO&&(await rpc('core_is_owner'))!==true) return; }catch(e){ console.error(e); if(from) toast('Could not open the feedback box. Reload and try again.'); return; }
+  if(!document.getElementById('fb')){
+    const b=h(`<button id="fb" class="fb" title="Feedback" aria-label="Send feedback"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/></svg></button>`);
+    b.onclick=()=>feedbackSheet('planner',fbPage()); document.body.appendChild(b); document.body.classList.add('hasfb');
+  }
+  if(from&&Object.hasOwn(FB_SITES,from.k)&&Date.now()-from.at<15*60000) feedbackSheet(from.k,String(from.p).replace(/\s+/g,' ').trim().slice(0,60),true);
+}
+function fbPage(){ return S.view==='project'?'Project: '+(S.projects.find(p=>p.id===S.project)?.name||''):({daily:'Daily',projects:'Projects',settings:'Settings',accounts:'Email accounts'})[S.view]||S.view; }
+function fbList(k){
+  const [,proj,list]=FB_SITES[k], low=x=>String(x||'').trim().toLowerCase();
+  const p=S.projects.find(p=>p.owner_id===S.user.id&&low(p.name)===low(proj)), ls=p?projectLists(p.id):[];
+  const l=ls.find(l=>low(l.name)===low(list))||ls[0]; if(!l) return {l:dailyTodoList(),name:'To Do List'};
+  return {l,name:ls.length>1?p.name+' › '+l.name:p.name};
+}
+function feedbackSheet(k,page,outside){
+  const [site,,,noNames]=FB_SITES[k], to=fbList(k), where=page?site+', '+page:site; if(!to.l){ toast('No To Do list yet'); return; }
+  const sh=sheet(`<h3>Feedback</h3><textarea id="fb-t" rows="4" maxlength="800" aria-label="Your note" placeholder="What should change?">${esc(S.fbDraft||'')}</textarea>
+    <div class="fbnote">From ${esc(where)}. Saves to ${esc(to.name)}.</div>
+    ${noNames?'<div class="fbnote" style="color:var(--prio)">Leave out names of members, staff and children.</div>':''}
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="fb-ok">Send</button></div>`);
+  const t=sh.querySelector('#fb-t'), ok=sh.querySelector('#fb-ok'); setTimeout(()=>t.focus(),50);
+  t.oninput=()=>{ S.fbDraft=t.value; };                     // closing the box by accident keeps the words
+  ok.onclick=async()=>{
+    const v=t.value.replace(/\s+/g,' ').trim(); if(!v){ t.focus(); return; }
+    ok.disabled=true;                                        // one press, one note
+    const title=v+' — '+where;
+    if(DEMO) await addItem(to.l.id,title,{source:'Feedback'});
+    else{ let error; try{ ({error}=await sb.from('todo_items').insert({list_id:to.l.id,title,source:'Feedback'})); }catch(e){ error=e; }
+      if(error){ ok.disabled=false; console.error(error); toast('Not sent. Your note is still here, so try again.'); return; } }
+    S.fbDraft=''; closeSheet(); if(!DEMO) refreshItems().catch(fail);
+    if(outside) sheet(`<h3>Feedback saved</h3><div>You can close this tab and go back to ${esc(site)}.</div><div class="actions"><button class="btn" data-close>Stay in the planner</button></div>`);
+    else toast('Feedback saved');
+  };
 }
 
 /* ---------------- go ---------------- */
