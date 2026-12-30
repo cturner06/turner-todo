@@ -51,7 +51,7 @@
   goes through Google's or Microsoft's read-only sign-in and asst-connect. asst-sync runs every 15 minutes on the server. Everyone else
   gets no rows and sees no Inbox. Never shown in board mode. Spec: Task AI Assistant - Spec v0.1.
   Build 49: the Inbox reads the view asst_inbox. pick = offered as a task; why = the reason it is skipped (sender, budget
-  or app). Skipped senders are in asst_skips; the two Skip switches are asst_settings.skip_budget and show_urgent.
+  or app). Build 50: Select in the Inbox skips several senders at once. Skipped senders are in asst_skips; the Budget switch is asst_settings.skip_budget. A skip always sticks.
 
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
@@ -189,8 +189,8 @@ section.closed>*:not(h2){display:none}
 .row .t{flex:1;min-width:0;overflow-wrap:anywhere}
 .row.done .t{color:var(--mute);text-decoration:line-through}
 .box{width:20px;height:20px;border:1.5px solid var(--box);border-radius:5px;flex:none;position:relative;background:var(--input)}
-.row.done .box{background:var(--accent);border-color:var(--accent)}
-.row.done .box:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.row.done .box,.row.sel .box{background:var(--accent);border-color:var(--accent)}
+.row.done .box:after,.row.sel .box:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .tag{font-size:11px;padding:2px 7px;border-radius:4px;flex:none;font-weight:600;white-space:nowrap}
 .tag.urg{background:var(--urg-bg);color:var(--urgent)}
 .tag.pri{background:var(--pri-bg);color:var(--prio)}
@@ -304,8 +304,8 @@ section.closed>*:not(h2){display:none}
   .addsec{display:none}
   .row{height:var(--rowh);padding:0 2px 0 0;border-top:0;border-bottom:1px solid var(--rule-soft);font-size:16px;box-sizing:border-box}
   .box{background:var(--sage);border:0;border-radius:3px;width:22px;height:22px}
-  .row.done .box{background:var(--sage)}
-  .row.done .box:after{border-color:var(--ink);left:7px;top:3px;width:6px;height:11px}
+  .row.done .box,.row.sel .box{background:var(--sage)}
+  .row.done .box:after,.row.sel .box:after{border-color:var(--ink);left:7px;top:3px;width:6px;height:11px}
   .addrow{display:none}
   .empty,.donegrp{border-top:0;padding-left:0}
   .empty.line{height:var(--rowh);line-height:var(--rowh);padding:0;border-bottom:1px solid var(--rule-soft)}
@@ -389,8 +389,9 @@ select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .amail .box{padding:0}.amail .box::before{content:"";position:absolute;inset:-9px}
 .grp.donerow.inlist{padding-left:30px}
 .adot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.adot.bad{background:var(--urgent)}.adot.off{background:none;border:1.5px solid var(--box)}
+section.picking{overflow:visible}.selbar{position:sticky;z-index:2;bottom:0;display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--card);border-top:1px solid var(--line);font-size:13px;color:var(--mute)}.selbar span{flex:1}.btn[disabled]{opacity:.45}
 .toast.un{display:flex;gap:14px;align-items:center;max-width:92vw}.toast.un button{font-weight:600;text-decoration:underline}
-.why{background:var(--src-bg);border-radius:8px;padding:9px 11px;margin-top:8px;font-size:13px}
+.why{background:var(--src-bg);border-radius:8px;padding:9px 11px;margin-top:8px;font-size:13px}.why .act{color:var(--accent);font-size:13px;font-weight:600}
 .skipset .t small{display:block;font-size:12px;color:var(--mute);line-height:1.3}.skipset .t{padding:6px 0;overflow:hidden;text-overflow:ellipsis}
 .abtn{width:100%;margin-top:8px;text-align:center}.abtn:disabled{opacity:.5;cursor:default}
 </style>
@@ -405,7 +406,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 49;
+const BUILD = 50;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -1604,18 +1605,18 @@ async function loadAsst(){
   if(DEMO) return;
   try{
     if(!S.asst&&!(await rpc('core_is_owner'))) return;
-    const cols='id,account_id,sender,sender_address,subject,received_at,label,task,link,urgent,why', since=new Date(Date.now()-2*864e5).toISOString();
+    const cols='id,account_id,sender,sender_address,subject,received_at,label,task,link,why', since=new Date(Date.now()-2*864e5).toISOString();
     const [acc,want,rest,set,skips,ready]=await Promise.all([
       sb.from('asst_accounts').select('id,provider,address,name,status,last_checked_at,last_error').order('created_at'),
       sb.from('asst_inbox').select(cols).eq('pick',true).order('received_at',{ascending:false}).limit(200),
       sb.from('asst_inbox').select(cols).eq('pick',false).gte('received_at',since).order('received_at',{ascending:false}).limit(200),
-      sb.from('asst_settings').select('start_hour,end_hour,skip_budget,show_urgent').maybeSingle(),
+      sb.from('asst_settings').select('start_hour,end_hour,skip_budget').maybeSingle(),
       sb.from('asst_skips').select('id,address,name').order('created_at',{ascending:false}),
       sb.rpc('asst_budget_ready')
     ]);
     for(const r of [acc,want,rest,set,skips,ready]) if(r.error) throw r.error;
     S.asst={accounts:acc.data,want:want.data,rest:rest.data,hours:{start_hour:set.data?.start_hour??6,end_hour:set.data?.end_hour??22},
-      skipBudget:set.data?.skip_budget??true,showUrgent:set.data?.show_urgent??true,skips:skips.data,budgetReady:ready.data};
+      skipBudget:set.data?.skip_budget??true,skips:skips.data,budgetReady:ready.data};
     render();
   }catch(e){ console.error('assistant',e); }
 }
@@ -1636,15 +1637,24 @@ async function asstDo(id,call,args,msg){
 function asstRow(m){
   const [lab,cls]=m.why?['Skipped','src']:ASST_LABEL[m.label];
   const r=h(`<div class="row amail"><button class="box" aria-label="Add to To Do: ${esc(m.task)}"></button><button class="t">${esc(m.task)}<span class="roll">${esc(m.sender)}</span></button><span class="tag ${cls}">${lab}</span><a class="go" href="${esc(m.link)}" target="_blank" rel="noopener" aria-label="Open the email from ${esc(m.sender)}">↗</a></div>`);
-  r.querySelector('.box').onclick=()=>asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:m.task},'Added to To Do List');
-  r.querySelector('.t').onclick=()=>asstSheet(m);
+  const sel=S.asstSel, box=r.querySelector('.box'), t=r.querySelector('.t');
+  if(!sel){ box.onclick=()=>asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:m.task},'Added to To Do List'); t.onclick=()=>asstSheet(m); return r; }
+  if(!canSkip(m)){ box.style.visibility='hidden'; t.disabled=true; return r; }
+  const on=sel.has(m.sender_address); r.classList.toggle('sel',on);
+  box.setAttribute('role','checkbox'); box.setAttribute('aria-checked',on); box.setAttribute('aria-label','Skip '+m.sender);
+  box.onclick=t.onclick=()=>{ sel.has(m.sender_address)?sel.delete(m.sender_address):sel.add(m.sender_address); render(); };
   return r;
 }
+/* Selecting: S.asstSel is a set of sender addresses while Select is on, else null. Checking one email checks that sender's others too. */
+const canSkip=m=>!!m.sender_address&&!m.why&&(m.label==='reply'||m.label==='action')&&!S.asst.skips.some(k=>k.address===m.sender_address);
+function selectSenders(){ S.asstSel=new Set(); for(const m of S.asst.want) if(canSkip(m)) setBoxOpen(m.account_id,true); render(); }
+function selected(){ const rows=[]; for(const m of S.asst.want) if(S.asstSel.has(m.sender_address)&&canSkip(m)&&!rows.some(r=>r.address===m.sender_address)) rows.push({address:m.sender_address,name:m.sender}); return rows; }
 function secInbox(){
   const a=S.asst, n=a.want.length;
-  const sec=h(`<section data-key="inbox">${secHead('inbox',`<span class="sum">${asstChecked()}</span><button class="act" data-acc>Accounts</button>`)}<div class="body"></div></section>`);
+  const sec=h(`<section data-key="inbox">${secHead('inbox',S.asstSel?'<span class="sum"></span><button class="act" data-sel>Cancel</button>':`<span class="sum">${asstChecked()}</span>${a.want.some(canSkip)?'<button class="act" data-sel>Select</button>':''}<button class="act" data-acc>Accounts</button>`)}<div class="body"></div></section>`);
   if(n) sec.querySelector('.lbl').insertAdjacentHTML('beforeend',` <span class="count">${n}</span>`);
-  sec.querySelector('[data-acc]').onclick=goAccounts;
+  const acc=sec.querySelector('[data-acc]'), sel=sec.querySelector('[data-sel]'); if(acc) acc.onclick=goAccounts;
+  if(sel) sel.onclick=()=>{ if(S.asstSel){ S.asstSel=null; render(); } else selectSenders(); };
   const b=sec.querySelector('.body');
   const bad=a.accounts.filter(x=>x.status==='signin');
   if(bad.length){ const r=h(`<div class="row amail"><span class="adot bad"></span><button class="t">${esc(bad.map(x=>x.name).join(', '))}: sign in again</button></div>`); r.querySelector('.t').onclick=goAccounts; b.appendChild(r); }
@@ -1661,6 +1671,8 @@ function secInbox(){
     const rows=()=>{ want.forEach(put); if(rest.length) fold('donerow'+(one?'':' inlist'),x.id+'.rest','FYI, junk and skipped',rest.length,()=>rest.forEach(put)); };
     if(one) rows(); else fold('',x.id,x.name,want.length,rows);
   }
+  if(S.asstSel){ const picked=selected(), k=picked.length, bar=h(`<div class="selbar"><span>${k?'':'Check the senders to skip from now on'}</span><button class="btn sm" ${k?'':'disabled'}>Skip${k?` ${k} sender${k===1?'':'s'}`:''}</button></div>`);
+    bar.querySelector('button').onclick=()=>{ S.asstSel=null; skipSenders(picked); }; b.appendChild(bar); sec.classList.add('picking'); }
   return sec;
 }
 function asstPlaces(){ // the daily list first, then every project list you can add to
@@ -1669,26 +1681,26 @@ function asstPlaces(){ // the daily list first, then every project list you can 
   return out;
 }
 /* Skipping: the database works out what's skipped (view asst_inbox), so every change here saves, then reloads the Inbox. */
-function asstWhy(m){ const a=S.asst, on=a.skips.find(k=>k.address===m.sender_address);
+function asstWhy(m){
   if(m.why==='sender') return `Skipped because you skip ${m.sender}.`;
   if(m.why==='budget') return `Skipped because ${m.sender} is already in Budget.`;
-  if(m.why==='app') return 'Skipped because Budget already shows these bills in your planner.';
-  return on&&m.urgent?`You skip ${m.sender}, but this one is urgent, so it still shows.`:''; }
+  return m.why==='app'?'Skipped because Budget already shows these bills in your planner.':''; }
 async function asstChange(q,msg,undo){ // q saves the change; undo (optional) saves the opposite
   try{ if(DEMO) demoSkip(); else { const {error}=await q; if(error) throw error; await loadAsst(); } render(); if(undo) toastUndo(msg,undo); else toast(msg); }catch(e){ fail(e); } }
-function skipSender(address,name){
-  const hot=S.asst.showUrgent&&S.asst.want.some(m=>m.sender_address===address&&m.urgent);
-  if(DEMO) S.asst.skips.unshift({id:address,address,name});
-  asstChange(DEMO||sb.from('asst_skips').upsert({address,name},{onConflict:'owner_id,address',ignoreDuplicates:true}),name+(hot?' skipped, but urgent ones still show':' skipped from now on'),()=>unskipSender(address,name)); }
-function unskipSender(address,name,undo){
-  if(DEMO) S.asst.skips=S.asst.skips.filter(k=>k.address!==address);
-  asstChange(DEMO||sb.from('asst_skips').delete().eq('address',address),'No longer skipping '+name,undo&&(()=>skipSender(address,name))); }
+const skipSender=(address,name)=>skipSenders([{address,name}]);
+function skipSenders(rows){ // rows: [{address,name}], saved and undone together
+  const at=rows.map(r=>r.address), who=rows.length===1?rows[0].name:rows.length+' senders';
+  if(DEMO) S.asst.skips.unshift(...rows.map(r=>({id:r.address,...r})));
+  asstChange(DEMO||sb.from('asst_skips').upsert(rows,{onConflict:'owner_id,address',ignoreDuplicates:true}),who+' skipped from now on',()=>unskipSenders(at,who)); }
+function unskipSenders(at,who,undo){
+  if(DEMO) S.asst.skips=S.asst.skips.filter(k=>!at.includes(k.address));
+  asstChange(DEMO||sb.from('asst_skips').delete().in('address',at),'No longer skipping '+who,undo); }
+const unskipSender=(address,name,undo)=>unskipSenders([address],name,undo&&(()=>skipSender(address,name)));
 function secSkips(){
   const a=S.asst, sec=h('<section class="skipset"><h2><span class="lbl">Skip</span></h2><div class="body"></div></section>'), b=sec.querySelector('.body');
   const sw=(key,col,title,note)=>{ const r=h(`<div class="row"><span class="t">${title}<small>${note}</small></span><button class="sw ${a[key]?'on':''}" role="switch" aria-checked="${a[key]}" aria-label="${title}"></button></div>`);
     r.querySelector('.sw').onclick=()=>{ const v=!a[key]; if(DEMO) a[key]=v; asstChange(DEMO||sb.from('asst_settings').upsert({owner_id:S.user.id,[col]:v,updated_at:new Date().toISOString()}),'Saved'); }; b.appendChild(r); };
   sw('skipBudget','skip_budget','Bills already in Budget',a.budgetReady?'Matches by name. Never reads amounts.':"For now, only your Budget app's own reminders");
-  sw('showUrgent','show_urgent','Still show urgent ones','Past due, overdraft and fraud notices');
   b.appendChild(h('<div class="row" style="font-size:12px;font-weight:600;color:var(--mute)">Senders you skipped</div>'));
   if(!a.skips.length) b.appendChild(h('<div class="empty">None yet. Open a suggestion and tap Skip.</div>'));
   for(const k of a.skips){ const r=h(`<div class="row"><span class="t">${esc(k.name)}<small>${esc(k.address)}</small></span><button class="act" aria-label="Stop skipping ${esc(k.name)}">Stop skipping</button></div>`);
@@ -1697,11 +1709,11 @@ function secSkips(){
 }
 function asstSheet(m){
   const acc=S.asst.accounts.find(x=>x.id===m.account_id), places=asstPlaces(), on=S.asst.skips.some(k=>k.address===m.sender_address), note=asstWhy(m);
-  const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>${note?`<div class="why">${esc(note)}</div>`:''}
+  const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>${note||on?`<div class="why">${esc(note||`You skip ${m.sender}.`)}${on?' <button class="act" id="as-s">Stop skipping</button>':''}</div>`:''}
     <label for="as-t">Task</label><input type="text" id="as-t" value="${esc(m.task)}">
     <label for="as-l">Add to</label><select id="as-l">${places.map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>
     <label for="as-d">Due (optional)</label><input type="date" id="as-d">
-    ${on?`<button class="btn sec abtn" id="as-s">Stop skipping ${esc(m.sender)}</button>`:m.sender_address&&(m.label==='reply'||m.label==='action')&&!m.why?`<button class="btn sec abtn" id="as-s">Skip ${esc(m.sender)} from now on</button>`:''}
+    ${canSkip(m)?`<button class="btn sec abtn" id="as-s">Skip ${esc(m.sender)} from now on</button>`:''}
     <div class="actions"><button class="btn sec" id="as-x">Dismiss</button><a class="btn sec" style="text-decoration:none" href="${esc(m.link)}" target="_blank" rel="noopener">Open email</a><span style="flex:1"></span><button class="btn" id="as-ok">Add</button></div>`);
   const sk=sh.querySelector('#as-s'); if(sk) sk.onclick=()=>{ closeSheet(); if(on) unskipSender(m.sender_address,m.sender,true); else skipSender(m.sender_address,m.sender); };
   sh.querySelector('#as-x').onclick=()=>{ closeSheet(); asstDo(m.id,'asst_item_dismiss',{p_item:m.id},'Dismissed. The email is untouched.'); };
@@ -1784,12 +1796,12 @@ function mailboxMenu(a){
     const {error}=await sb.from('asst_accounts').update({name}).eq('id',a.id); if(error) fail(error); };
 }
 function demoAsst(){ const t=S.date+'T21:38:00', link='https://mail.google.com/', m=(id,account_id,label,task,sender,subject,x)=>({id,account_id,label,task,sender,sender_address:id+'@example.com',subject,received_at:t,link,...x});
-  return {hours:{start_hour:6,end_hour:22},skipBudget:true,showUrgent:true,budgetReady:true,skips:[{id:'k1',address:'m6@example.com',name:'Photo storage'}],
+  return {hours:{start_hour:6,end_hour:22},skipBudget:true,budgetReady:true,skips:[{id:'k1',address:'m6@example.com',name:'Photo storage'}],
   accounts:[{id:'a1',provider:'gmail',address:'me@example.com',name:'Personal',status:'ok',last_checked_at:t},{id:'a2',provider:'gmail',address:'office@example.com',name:'Church',status:'signin',last_checked_at:t}],
   want:[m('m1','a1','reply','Confirm Thursday showing','Dana Pruitt','Still good for Thursday at 4?'),m('m2','a2','action','Send W-9 to vendor','Oakline Supply','W-9 needed')],
   rest:[m('m3','a1','fyi','Package left at front door','Parcel service','Delivered'),m('m5','a1','action','Pay the electric bill by January 9','Power company','Your bill is ready',{bill:true,why:'budget'}),m('m6','a1','action','Update your storage plan','Photo storage','Your storage is almost full',{why:'sender'})]}; }
 function demoSkip(){ const a=S.asst, all=[...a.want,...a.rest]; // the same rules as the view asst_inbox, for the demo page only
-  for(const m of all) m.why=!['reply','action'].includes(m.label)||(m.urgent&&a.showUrgent)?null:a.skips.some(k=>k.address===m.sender_address)?'sender':a.skipBudget&&m.bill?'budget':null;
+  for(const m of all) m.why=!['reply','action'].includes(m.label)?null:a.skips.some(k=>k.address===m.sender_address)?'sender':a.skipBudget&&m.bill?'budget':null;
   a.want=all.filter(m=>['reply','action'].includes(m.label)&&!m.why); a.rest=all.filter(m=>!a.want.includes(m)); }
 
 /* ---------------- demo data (?demo=1) ---------------- */
