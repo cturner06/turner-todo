@@ -1,0 +1,1823 @@
+<!doctype html>
+<!--
+  Daily Planner (To-Do app) — todo.turnerjonesmgmt.com
+  Repo: github.com/cturner06/turner-todo (GitHub Pages, branch main)
+  Backend: Supabase turner-personal, todo_ tables; edge functions todo-google, todo-recipe
+
+  Files the app needs in the repo:
+    index.html            this file (single-page app)
+    manifest.webmanifest  PWA manifest — name, start_url, theme color, icon paths
+    sw.js                 minimal service worker (no offline cache); required for Chrome's install prompt
+    CNAME                 todo.turnerjonesmgmt.com
+    images/icon-192.png   home-screen icon (keep the filename if you swap it)
+    images/icon-512.png   larger icon, also used as maskable
+
+  Install (add to home screen):
+    Settings → "Install on this device"
+    Android/Chrome: native install prompt (beforeinstallprompt)
+    iPhone/Safari:  Share → Add to Home Screen (steps shown in the sheet)
+    Desktop:        install icon in the address bar (steps shown in the sheet)
+    Button shows "Installed" when running standalone. Install only works over https.
+
+  Budget row: calls bud_todo_summary() (owned by Budget) once per load; never reads bud_ tables.
+
+  Sign-in: shared Supabase Auth (one login for every family app); session cookie on .turnerjonesmgmt.com
+  so sign-in carries across apps once they all use the same adapter (see handoff note 2026-12-02).
+
+  URL modes: ?board = wall-screen board (clock, now marker, auto-refresh, F=fullscreen, 1-7=days, T=today)
+             ?add   = open the quick-add task sheet (used by the home-screen shortcut and Android share-to)
+
+  Desktop To Do height: fills the left column to match Schedule; Settings → "To Do lines" sets a minimum (Notes stretches to keep columns level).
+
+  SIGN-IN & ACCESS (build 38): follows "09 Standard – Sign-in & Access" (Drive: Turner Personal Platform → Platform).
+  tp-auth cookie shared across family apps; Continue with Google / email+password / Create an account / Forgot password;
+  after sign-in call todo_gate() → waiting screen (Start a blank planner / Check again / Sign out) when false;
+  never a blank page, never an auto sign-out (cookie is shared); Sign out = scope 'local', Sign out everywhere = 'global'.
+
+  DESIGN RULE (Chris, Dec 4 2026): keep it as compact as possible — compact is the first choice for every
+  layout decision in every family app. One line per entry, chips not rows, actions inline, no spare padding.
+
+  GROUPS & PROJECT LISTS (build 44): four tiers — Group › Project › Project list › Task.
+  todo_projects.group_name puts projects under a collapsible group row (Projects page and the pinned rows in the daily
+  To Do: one row per group, tap the chevron to open it; open/closed saved per device). A project holds any number of
+  To Do lists (todo_lists kind 'todo', one per project before this build); the project page shows each list as a
+  collapsible block with its open count, "+ New list" on the To Do header, ⋯ on a list to rename or delete it, and
+  "List" in the task sheet. Notes send tasks with a 6th column (list name) and an optional "Group:" line
+  (todo_import_task, migration todo_015). Build 45: completed tasks in a project list fold under one "Done · n" row
+  (closed by default, tap to open; remembered per device) so the list stays short.
+
+  TASK AI ASSISTANT (build 46): owner only. Inbox section = tasks suggested from email (asst_items); checking one calls
+  asst_item_add and it becomes a normal To Do item tagged Email. Accounts screen = asst_accounts; adding a Gmail mailbox
+  goes through Google's read-only sign-in and asst-connect. asst-sync runs every 15 minutes on the server. Everyone else
+  gets no rows and sees no Inbox. Never shown in board mode. Spec: Task AI Assistant - Spec v0.1.
+
+  Build number: const BUILD below. Bump it on every change — the app compares it against the live file
+  every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daily Planner</title>
+<meta name="theme-color" content="#FBF3EA">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="images/icon-192.png">
+<link rel="apple-touch-icon" href="images/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Daily Planner">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* ====== build 1 ====== */
+:root{--ink:#1F2422;--mute:#6C7472;--rule:#2A2F2D;--line:#D9DFDC;--sage:#C9D6CB;--beige:#FBF3EA;--peach:#F0E2D4;--blue:#E3EAEC;
+  --urgent:#C8372D;--prio:#9A6300;--proj:#3A5BA0;--accent:#1F6F5C;--paper:#F3F5F4;--card:#fff;--desk:#fff;--input:#fff;
+  --urg-bg:#FBE5E3;--pri-bg:#FFF1D6;--src-bg:#EEF1F0;--proj-bg:#E6ECF8;--box:#9AA5A1;--water:#8FC7F2;--chev:#8A9490;--grip:#B8C2BE;--on:#1F2422;--onfg:#fff;
+  --glass:rgba(255,255,255,.55);--glass-b:rgba(255,255,255,.75);--glass-sh:0 10px 30px rgba(31,36,34,.10), inset 0 1px 0 rgba(255,255,255,.7);--blob1:#BFD9C6;--blob2:#F3D9BF;--blob3:#BFD4E2;--rule-soft:rgba(31,36,34,.18)}
+html{--rowh:42px}
+html[data-density=compact]{--rowh:36px}
+html[data-theme=dark]{--ink:#E8ECEA;--mute:#9AA5A1;--rule:#4A5350;--line:#2E3634;--sage:#3F5A48;--beige:#2A2420;--peach:#3A2F27;--blue:#22302F;
+  --urgent:#F0706A;--prio:#E6B35C;--proj:#8FA8E0;--accent:#5FBF9F;--paper:#121615;--card:#1C2220;--desk:#141817;--input:#232A28;
+  --urg-bg:#4A2320;--pri-bg:#453418;--src-bg:#2A3230;--proj-bg:#26324A;--box:#6B7572;--water:#3F7FB5;--chev:#9AA5A1;--grip:#5C6663;--on:#E8ECEA;--onfg:#141817;
+  --glass:rgba(28,34,32,.55);--glass-b:rgba(255,255,255,.10);--glass-sh:0 10px 30px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06);--blob1:#1E4A38;--blob2:#4A3426;--blob3:#223A4C;--rule-soft:rgba(232,236,234,.18)}
+html[data-theme=dark] .sheet,html[data-theme=dark] .auth{background:var(--card)}
+html[data-theme=dark] .toast{background:#E8ECEA;color:#141817}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;color-scheme:light}
+body{position:relative;min-height:100vh}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:
+  radial-gradient(70vw 60vh at 5% 5%,var(--blob1),transparent 65%),
+  radial-gradient(60vw 50vh at 95% 15%,var(--blob2),transparent 65%),
+  radial-gradient(80vw 60vh at 50% 105%,var(--blob3),transparent 65%),var(--paper)}
+section{background:var(--glass);border:1px solid var(--glass-b);border-radius:16px;box-shadow:var(--glass-sh);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
+.addsec{background:var(--glass);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+/* board mode (wall screen) */
+html.board,html.board body{height:100%;overflow:hidden}
+html.board .page{height:100vh;max-width:none;padding:14px 22px 16px;display:flex;flex-direction:column;box-sizing:border-box}
+html.board header{display:flex;flex-direction:row;align-items:center;gap:18px;margin-bottom:12px;flex:none}
+html.board .hdr-top{display:flex;flex:1;align-items:center;gap:18px}
+html.board .title{font-size:40px;line-height:1;text-align:left;padding:0}
+html.board .datebox{flex:1;display:flex;flex-direction:row;align-items:center;gap:14px;justify-content:flex-end}
+html.board .datebox .d{font-size:18px}.html.board .datebox .d .pill{min-width:0;padding:6px 14px}
+html.board .clock{font:600 30px/1 Inter,sans-serif;letter-spacing:-1px;min-width:120px;text-align:right}
+html.board .nav{grid-column:auto;margin:0;font-size:13px}
+html.board .days button{flex:0 0 36px;font-size:15px;padding:3px 0}
+html.board #main{flex:1;min-height:0;display:flex;flex-direction:column}
+html.board .prio{flex:none;margin-bottom:12px}
+html.board .grid{flex:1;min-height:0;gap:16px}
+html.board .col{height:100%;min-height:0}
+html.board section{padding:14px 18px 14px}
+html.board .col section[data-key=todo]{flex:1;min-height:0}
+html.board .sched{flex:1;display:flex;flex-direction:column;min-height:0}
+html.board .sched table{flex:none;table-layout:fixed}
+html.board .sched td{height:auto;padding:4px 12px}
+html.board .sched tr:first-child{height:1px}
+html.board .sched tr.now td{background:var(--pri-bg)}
+html.board .sched tr.now td:first-child{color:var(--prio);font-weight:600}
+html.board .sched tr.past td{opacity:.45}
+html.board .sched .addrow{display:none}
+html.board .evi{font-size:16px}
+html.board .row{font-size:17px}
+html.board .tag.urg{animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+/* appearance controls */
+html[data-style=flat] section{background:var(--card);border:1px solid var(--line);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-style=paper] section{background:transparent;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0}
+html[data-wash=none] body::before{background:var(--paper)}
+html[data-wash=sunset]{--blob1:#F6C9B0;--blob2:#F3D9A8;--blob3:#E6BFCB}
+html[data-wash=ocean]{--blob1:#BCD8E8;--blob2:#C6E3DD;--blob3:#C9CFE8}
+html[data-wash=mono]{--blob1:#DADEDC;--blob2:#E6E6E6;--blob3:#D0D4D2}
+html[data-theme=dark][data-wash=sunset]{--blob1:#4A2E20;--blob2:#4A3E1E;--blob3:#3E2432}
+html[data-theme=dark][data-wash=ocean]{--blob1:#1E3A4C;--blob2:#1E4038;--blob3:#262C4A}
+html[data-theme=dark][data-wash=mono]{--blob1:#262A28;--blob2:#2C2C2C;--blob3:#222624}
+html[data-font=serif] .title,html[data-font=serif] .auth h1{font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:1px}
+html[data-font=clean] .title,html[data-font=clean] .auth h1{font-family:Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-1px}
+.swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;flex:none;cursor:pointer}
+.swatch.on{border-color:var(--ink)}
+.swatches{display:flex;gap:8px;align-items:center}
+html[data-theme=dark]{color-scheme:dark}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:var(--accent)}
+.hidden{display:none!important}
+.page{padding:12px 14px 40px;max-width:1470px;margin:0 auto}
+
+/* auth */
+.auth{max-width:360px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
+.auth h1{font:400 44px/1 "Great Vibes",cursive;margin:0 0 14px;text-align:center}
+.auth input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px;background:var(--input)}
+.btn{display:inline-block;background:var(--on);color:var(--onfg);border-radius:8px;padding:9px 16px;font-weight:600}
+.btn.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn.sm{padding:5px 10px;font-size:13px}
+.btn.danger{background:var(--urgent)}
+.err{color:var(--urgent);font-size:13px;min-height:18px}
+
+/* header */
+header{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.hdr-top{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.title{font:400 34px/1 "Great Vibes",cursive}
+.datebox{text-align:right}
+.datebox .d{font-size:17px;font-weight:600}
+.datebox .m{color:var(--mute);font-size:13px}
+.nav{display:flex;gap:8px;font-size:14px;color:var(--mute);align-items:center;justify-content:flex-end;margin-top:-4px}
+.nav button{color:var(--mute);padding:2px 4px}
+.nav button.on{color:var(--ink);font-weight:600}
+.days{display:flex;gap:4px;align-items:center}
+.days button{flex:1;text-align:center;padding:6px 0;border-radius:6px;font-size:13px;color:var(--mute);border:1px solid var(--line);background:var(--card)}
+.days button.on{background:var(--on);color:var(--onfg);border-color:var(--on);font-weight:600}
+.days button.today{border-color:var(--ink)}
+.days .arrow{flex:0 0 32px;font-size:16px}
+
+/* sections (mobile card style) */
+section{margin-bottom:12px;overflow:hidden}
+section.drag{box-shadow:0 8px 20px rgba(0,0,0,.18);border-color:#9AA5A1;position:relative;z-index:5}
+section h2{font:600 15px/1 Inter,sans-serif;margin:0;padding:11px 10px 11px 8px;display:flex;align-items:center;gap:8px;user-select:none}
+.grip{width:12px;height:14px;background:radial-gradient(circle,var(--grip) 1.4px,transparent 1.6px) 0 0/6px 5px;flex:none;cursor:grab;touch-action:none;padding:6px 4px;box-sizing:content-box}
+h2 .lbl{flex:1}
+h2 .act{font-size:13px;color:var(--accent);font-weight:500}
+h2 .sum{font-size:12px;color:var(--mute);font-weight:500}
+.chev{width:9px;height:9px;border:solid var(--chev);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 4px 6px;flex:none;padding:0}
+section.closed .chev{transform:rotate(-45deg);margin:4px 4px 0 6px}
+section.closed>*:not(h2){display:none}
+.x{width:22px;height:22px;border-radius:50%;color:var(--chev);font:600 15px/22px Inter;text-align:center;flex:none}
+.addsec{border:1px dashed #B8C2BE;border-radius:10px;padding:10px 14px;color:var(--mute);font-size:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.addsec b{color:var(--accent);font-weight:600}
+.addsec button{border:1px solid var(--line);border-radius:14px;padding:3px 11px;background:var(--card)}
+
+.row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px;min-height:var(--rowh)}
+.row .t{flex:1;min-width:0;overflow-wrap:anywhere}
+.row.done .t{color:var(--mute);text-decoration:line-through}
+.box{width:20px;height:20px;border:1.5px solid var(--box);border-radius:5px;flex:none;position:relative;background:var(--input)}
+.row.done .box{background:var(--accent);border-color:var(--accent)}
+.row.done .box:after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.tag{font-size:11px;padding:2px 7px;border-radius:4px;flex:none;font-weight:600;white-space:nowrap}
+.tag.urg{background:var(--urg-bg);color:var(--urgent)}
+.tag.pri{background:var(--pri-bg);color:var(--prio)}
+.tag.src{background:var(--src-bg);color:var(--mute);font-weight:500}
+.tag.proj{background:var(--proj-bg);color:var(--proj)}
+.roll{font-size:11px;color:var(--mute);margin-left:6px}
+.proj-link{color:var(--proj);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.count{background:var(--proj);color:var(--onfg);border-radius:10px;font-size:12px;padding:1px 8px;font-weight:600}
+.more{color:var(--chev);font-size:18px;padding:0 4px;line-height:1}
+.addrow{display:flex;gap:8px;padding:8px 12px;border-top:1px dashed var(--line)}
+.addrow input{flex:1;border:0;background:transparent;padding:4px 0;outline:none}
+.addrow input::placeholder{color:#A0A8A5}
+.addrow button{color:var(--accent);font-weight:600}
+.empty{padding:12px 14px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+.donegrp{border-top:1px solid var(--line);padding:8px 12px;font-size:13px;color:var(--mute)}
+
+/* schedule */
+.ev{display:flex;gap:10px;padding:9px 12px;border-top:1px solid var(--line);align-items:flex-start}
+.ev .time{width:60px;flex:none;color:var(--mute);font-size:13px;padding-top:2px}
+.ev .dot{width:8px;height:8px;border-radius:50%;flex:none;margin-top:7px}
+.ev .name{flex:1;min-width:0}
+.ev .name small{display:block;color:var(--mute);font-size:12px}
+.sched table{display:none}
+
+/* meals */
+.toggle{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:12px}
+.toggle button{padding:4px 10px;color:var(--mute)}
+.toggle button.on{background:var(--on);color:var(--onfg)}
+.meal{display:grid;grid-template-columns:80px 1fr;gap:4px 10px;padding:9px 12px;border-top:1px solid var(--line);align-items:start}
+.meal .slot{color:var(--mute);font-size:13px;padding-top:6px}
+.meal input{width:100%;border:0;border-bottom:1px solid transparent;background:transparent;padding:4px 0;outline:none;font-weight:500}
+.meal input:focus{border-bottom-color:var(--line)}
+.meal .ops{grid-column:2;display:flex;gap:14px;font-size:13px}
+.meal .ops button{color:var(--accent)}
+.meal .ops .m{color:var(--mute)}
+.weekday{padding:8px 12px 2px;font-weight:600;font-size:13px;border-top:1px solid var(--line);background:var(--src-bg)}
+
+/* water */
+.water{display:flex;gap:7px;padding:12px;border-top:1px solid var(--line);align-items:center;flex-wrap:wrap}
+.glass{width:26px;height:34px;border:1.5px solid var(--box);border-radius:3px 3px 7px 7px;position:relative;overflow:hidden;background:var(--input)}
+.glass.f:after{content:"";position:absolute;inset:6px 0 0 0;background:var(--water)}
+.water .n{margin-left:auto;color:var(--mute);font-size:13px}
+
+/* notes */
+.notes textarea{width:100%;border:0;background:var(--blue);padding:12px 14px;min-height:110px;resize:vertical;outline:none;display:block;border-top:1px solid var(--line)}
+
+/* tabs */
+.tabs{display:flex;gap:6px;padding:0 12px 10px;flex-wrap:wrap}
+.tabs button{font-size:13px;padding:4px 11px;border-radius:14px;border:1px solid var(--line);color:var(--mute);background:var(--card)}
+.tabs button.on{background:var(--on);color:var(--onfg);border-color:var(--on)}
+
+/* popover / modal */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.sheet{background:var(--card);border-radius:14px 14px 0 0;width:100%;max-width:520px;max-height:88vh;overflow:auto;padding:16px 16px 28px}
+.sheet h3{margin:0 0 10px;font-size:17px}
+.sheet .opt{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.sheet .opt .t{flex:1}
+.sheet label{font-size:13px;color:var(--mute);display:block;margin:10px 0 4px}
+.sheet input[type=text],.sheet input[type=date],.sheet input[type=time],.sheet input[type=email],.sheet select,.sheet textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--input)}
+.sheet .actions{display:flex;gap:8px;margin-top:14px;justify-content:flex-end}
+.sw{width:40px;height:22px;border-radius:11px;background:var(--rule);position:relative;flex:none}
+.sw:after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on{background:var(--accent)}.sw.on:after{left:20px}
+.ing,.sheet label.ing{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);align-items:center;margin:0;color:inherit;font-size:15px}
+.steps{font-size:14px;line-height:1.5;padding-left:18px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--on);color:var(--onfg);padding:9px 14px;border-radius:8px;font-size:14px;z-index:60}
+
+/* projects */
+.pcard{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+.pcard.ingrp{padding-left:34px}
+.grp{display:flex;align-items:center;gap:8px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px;font-weight:600;cursor:pointer;min-height:var(--rowh)}
+.grp .chev{margin:0 2px 4px 2px}.grp.closed .chev{transform:rotate(-45deg);margin:4px 2px 0 2px}
+.grp .t{flex:1;min-width:0}
+.grp.plist{font-size:14px;background:var(--src-bg)}
+.grp.donerow{font-size:13px;font-weight:500;color:var(--mute);min-height:30px;padding-top:4px;padding-bottom:4px}.grp.donerow .count{background:var(--mute)}
+.row.inlist{padding-left:30px}
+.row.pinned.ingrp{padding-left:34px}
+.pcard .t{flex:1}.pcard .t small{display:block;color:var(--mute);font-size:12px}
+.settings .row{justify-content:space-between}
+.settings select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
+
+/* ====== desktop: planner layout ====== */
+@media (min-width:900px){
+  html,body{background:var(--paper)}
+  .page{padding:36px 48px 60px}
+  header{display:grid;grid-template-columns:1fr 1fr;gap:44px;align-items:center;margin-bottom:28px;width:100%}
+  .hdr-top{display:contents}
+  .title{font-size:70px;line-height:1;text-align:center}
+  .datebox{display:flex;flex-direction:column;align-items:flex-end;gap:12px}
+  .datebox .d{display:flex;align-items:center;gap:14px;font-size:22px;font-weight:500}
+  .datebox .d .pill{background:var(--blue);border-radius:8px;padding:9px 22px;min-width:340px}
+  .datebox .m{display:none}
+  .nav{grid-column:1/3;justify-content:flex-end;margin-top:-16px}
+  .days{justify-content:flex-end}
+  .days button{flex:0 0 48px;font-size:20px;padding:5px 0;border:0;background:transparent}
+  .days button.on{background:var(--on);color:var(--onfg)}
+  .grid{display:grid;grid-template-columns:1fr minmax(0,572px);gap:24px;align-items:stretch}  /* Schedule keeps its 572px; To Do column takes the rest */
+  header{max-width:1144px;margin-left:auto;margin-right:auto}  /* title + date stay at the 1240-page width, centered over the wider body */
+  .col{display:flex;flex-direction:column;gap:24px;min-height:0;min-width:0}
+  .col section[data-key=todo]{flex:0 0 auto;display:flex;flex-direction:column}
+  .col section[data-key=todo] .body{overflow:hidden}
+  .prio-grid .row .t,.shop .row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  .row.blank input{flex:1;border:0;background:transparent;outline:none;font:inherit;padding:0;color:var(--ink);min-width:0}
+  .row.blank input::placeholder{color:#A0A8A5}
+  .row.blank .box{visibility:hidden}
+  section{margin:0;overflow:visible;padding:18px 22px 20px}
+  section.closed>*:not(h2){display:block}
+  section h2{font:400 17px/1 Inter,sans-serif;letter-spacing:1px;text-transform:uppercase;padding:0 0 12px;}
+  .grip,.chev,.x{display:none}
+  .addsec{display:none}
+  .row{height:var(--rowh);padding:0 2px 0 0;border-top:0;border-bottom:1px solid var(--rule-soft);font-size:16px;box-sizing:border-box}
+  .box{background:var(--sage);border:0;border-radius:3px;width:22px;height:22px}
+  .row.done .box{background:var(--sage)}
+  .row.done .box:after{border-color:var(--ink);left:7px;top:3px;width:6px;height:11px}
+  .addrow{display:none}
+  .empty,.donegrp{border-top:0;padding-left:0}
+  .empty.line{height:var(--rowh);line-height:var(--rowh);padding:0;border-bottom:1px solid var(--rule-soft)}
+  .prio{margin-bottom:24px}
+  .prio-grid{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:var(--rowh);column-gap:44px}
+  .row.morerow{justify-content:flex-end}
+  .row.morerow button{color:var(--accent);font-weight:600;font-size:14px}
+  .sheet .row{height:auto;min-height:var(--rowh)}
+  .prio-grid .row{padding-left:0}
+  .sched .evlist{display:none}
+  .sched table{display:table;width:100%;border-collapse:collapse;font-size:15px}
+  .sched th{background:var(--peach);font-weight:400;text-align:left;padding:7px 14px}
+  .sched th:first-child{border-radius:8px 0 0 8px}.sched th:last-child{border-radius:0 8px 8px 0}
+  .sched th:first-child{width:100px}
+  .sched td{border-bottom:1px solid var(--rule-soft);padding:6px 14px;height:40px;vertical-align:middle}
+  .sched td:first-child{border-right:1px solid var(--rule-soft);color:var(--mute);width:100px;white-space:nowrap}
+  .sched td .evi{display:flex;align-items:center;gap:8px;padding:2px 0;cursor:pointer}
+  .sched td .dot{width:8px;height:8px;border-radius:50%;flex:none}
+  .sched td small{color:var(--mute);font-size:12px}
+  .sched td .tag{margin-left:auto}
+  .mealbox{background:var(--beige);border-radius:12px;padding:12px 20px}
+  .meal{border-top:0;grid-template-columns:96px 1fr auto;padding:5px 0;align-items:center;gap:0 10px}
+  .meal .slot{color:var(--ink);font-size:15px;padding-top:0}
+  .meal .ops{grid-column:3;white-space:nowrap;gap:10px;font-size:12px}
+  .meal input{padding:2px 0}
+  .meal input{background:transparent}
+  .weekday{background:transparent;border-top:1px solid #EADFD0;padding-left:0}
+  .water{border-top:0;padding:4px 0 8px}
+  .water .drop{width:14px;height:20px;border:1.5px solid var(--ink);border-radius:50% 50% 50% 50%/60% 60% 40% 40%;background:var(--input)}
+  .water .drop.f{background:var(--water)}
+  .water .glass{display:none}
+  .notes textarea{border-top:0;border-radius:12px;min-height:140px;flex:1}
+  .col section.notes{flex:1;display:flex;flex-direction:column}
+  .tabs{padding:0 0 8px}
+  .shop{display:grid;grid-template-columns:1fr 1fr 1fr;column-gap:16px;grid-auto-rows:var(--rowh)}
+  .shop .row{gap:6px;font-size:14px}
+  .shop .row .more{padding:0 2px}
+  .shop .row{font-size:15px;padding:0;height:var(--rowh)}
+  .shop .box{width:9px;height:9px;border-radius:50%}
+  .shop .row.done .box{background:var(--ink)}
+  .shop .row.done .box:after{display:none}
+  .overlay{align-items:center}
+  .sheet{border-radius:14px}
+  .pcard{border-top:0;border-bottom:1px solid var(--rule-soft);padding-left:0}
+}
+@media (max-width:899px){
+  .water .drop{display:none}
+  .mealbox{display:contents}
+  .grid,.col{display:contents}
+  .datebox .d .pill{background:transparent;padding:0}
+  .hdr-top{flex-direction:column;align-items:stretch;gap:6px}
+  .hdr-top .title{display:flex;justify-content:space-between;align-items:baseline}
+  .datebox{text-align:left;display:flex;flex-direction:column;gap:8px}
+  .datebox .d{font-size:16px}
+  .days button{padding:7px 0;font-size:14px}
+}
+.row.kw .t{font-style:italic}
+.row .grip.rg{display:none;margin:0 -6px 0 -8px;opacity:.5}
+section.rmode .row[data-id]:not(.done){cursor:grab;touch-action:none;user-select:none}
+section.rmode .row[data-id]:not(.done) .grip.rg{display:inline-block}
+section.rmode .row[data-id] .box,section.rmode .row[data-id] .more{pointer-events:none;opacity:.35}
+section.rmode .row.blank,section.rmode .row.morerow{display:none}
+.act.pen{font-size:15px;padding:0 6px}
+.act.pen.on{background:var(--on);color:var(--onfg);border-radius:6px}
+.row.drag{opacity:.6;background:var(--blue)}
+.meal input.kwm{font-style:italic;color:var(--mute)}
+.kwnotes{display:flex;flex-direction:column;margin-bottom:6px}
+.kwnotes .row{min-height:30px}
+.kwchips{display:flex;flex-wrap:wrap;gap:8px}
+.kwchip{display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--input);font-size:14px}
+.kwchip .roll{font-size:12px}
+.kwchip .act{color:var(--mute);font-size:16px;line-height:1;padding:0 4px}
+.kwchip .act:hover{color:var(--urgent)}
+.kwadd{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.kwadd input[type=text],.kwadd input:not([type]){flex:1;min-width:120px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--input);color:var(--ink)}
+.kwadd select{max-width:160px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--input)}
+select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
+.kwkeep{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);margin:0}
+.amail .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;padding:4px 0}
+.amail .go,.amail .more{color:var(--chev);font-size:17px;padding:6px 4px;margin:0 -4px;line-height:1;text-decoration:none}
+.amail .box{padding:0}.amail .box::before{content:"";position:absolute;inset:-9px}
+.afold{width:100%;font-size:13px;color:var(--mute);cursor:pointer}
+.afold .chev{display:block;width:8px;height:8px;transform:rotate(-45deg);margin:0 3px}.afold.open .chev{transform:rotate(45deg)}
+.adot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.adot.bad{background:var(--urgent)}.adot.off{background:none;border:1.5px solid var(--box)}
+.toast.un{display:flex;gap:14px;align-items:center;max-width:92vw}.toast.un button{font-weight:600;text-decoration:underline}
+.abtn{width:100%;margin-top:8px;text-align:center}.abtn:disabled{opacity:.5;cursor:default}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script>
+/* ---------------- config ---------------- */
+const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
+const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
+const FN = SUPABASE_URL + '/functions/v1/';
+const BUILD = 46;
+const PARAMS = new URLSearchParams(location.search);
+const BOARD = PARAMS.has('board');
+if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
+if(BOARD) document.documentElement.classList.add('board');
+const ACCENTS={green:'#1F6F5C',blue:'#3A5BA0',rust:'#B5651D',plum:'#7A3E6E',slate:'#4A5A6A',teal:'#1F7A8C'};
+const ACCENTS_DARK={green:'#5FBF9F',blue:'#8FA8E0',rust:'#E6A06A',plum:'#D08AC0',slate:'#9FB0C0',teal:'#6CC6D8'};
+function appearance(){ let a={}; try{ a=JSON.parse(localStorage.getItem('todo_appearance')||'{}'); }catch{} return Object.assign({style:'glass',wash:'sage',accent:'green',font:'script',density:'comfy'},a); }
+function applyAppearance(a){
+  a=Object.assign(appearance(),a||{}); try{ localStorage.setItem('todo_appearance',JSON.stringify(a)); }catch{}
+  const d=document.documentElement; d.dataset.style=a.style; d.dataset.wash=a.wash; d.dataset.font=a.font; d.dataset.density=a.density; d.dataset.accent=a.accent;
+  const dark=d.dataset.theme==='dark'; d.style.setProperty('--accent',(dark?ACCENTS_DARK:ACCENTS)[a.accent]||ACCENTS.green);
+}
+function rowH(){ return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rowh'))||42; }
+function applyTheme(){ const t=localStorage.getItem('todo_theme')||'system'; const dark=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.dataset.theme=dark?'dark':'light'; document.querySelector('meta[name=theme-color]').content=dark?'#141817':'#FBF3EA'; applyAppearance(); }
+applyTheme(); matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
+let installPrompt=null; window.addEventListener("beforeinstallprompt",e=>{ e.preventDefault(); installPrompt=e; });
+if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js").catch(()=>{});
+function isInstalled(){ return matchMedia("(display-mode: standalone)").matches || navigator.standalone===true; }
+const DEMO = PARAMS.has('demo');
+/* Shared sign-in across the family apps: the session lives in a cookie on .turnerjonesmgmt.com,
+   so once Budget / Message Filter use the same storage adapter, one sign-in covers all of them. */
+const COOKIE_DOMAIN='turnerjonesmgmt.com';
+const useCookie=location.protocol==='https:'&&location.hostname.endsWith(COOKIE_DOMAIN);
+/* Browsers drop any cookie over ~4 KB, and a full Supabase session (tokens + whole user object)
+   is bigger than that — so the cookie holds a slimmed session (tokens + user id/email only) and the
+   full copy stays in localStorage as a fallback for this app alone. */
+function slimSession(v){
+  try{ const s=JSON.parse(v); if(!s||!s.access_token) return v; const u=s.user||{};
+    return JSON.stringify({access_token:s.access_token,refresh_token:s.refresh_token,token_type:s.token_type||'bearer',expires_in:s.expires_in,expires_at:s.expires_at,
+      user:{id:u.id,email:u.email,aud:u.aud||'authenticated',role:u.role||'authenticated',app_metadata:u.app_metadata||{},user_metadata:{},created_at:u.created_at||''}});
+  }catch{ return v; }
+}
+function readCookie(k){ const m=document.cookie.match(new RegExp('(?:^|; )'+k.replace(/[.$?*|{}()\[\]\\\/+^]/g,'\\$&')+'=([^;]*)')); return m?decodeURIComponent(m[1]):null; }
+const cookieStorage={
+  getItem:k=>{ const c=readCookie(k); if(c) return c; try{ return localStorage.getItem(k); }catch{ return null; } },
+  setItem:(k,v)=>{ document.cookie=k+'='+encodeURIComponent(slimSession(v))+'; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=31536000; Secure; SameSite=Lax'; try{ localStorage.setItem(k,v); }catch{} },
+  removeItem:k=>{ document.cookie=k+'=; Domain=.'+COOKIE_DOMAIN+'; Path=/; Max-Age=0; Secure; SameSite=Lax'; try{ localStorage.removeItem(k); }catch{} }
+};
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, useCookie?{auth:{storage:cookieStorage,storageKey:'tp-auth',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}:undefined);
+sb.auth.onAuthStateChange((ev)=>{ if(ev==='PASSWORD_RECOVERY') setTimeout(()=>changePasswordSheet(true),300); });
+
+/* ---------------- state ---------------- */
+const S = {
+  user:null, view:'daily', date: today(), week:null, settings:null,
+  lists:[], items:[], projects:[], pcounts:[], meals:[], water:null, note:null,
+  top:[], events:{}, calendars:null, gconnected:false, links:[],
+  shopTab:null, mealView:'day', project:null, loadingEvents:false, budget:null, marks:[], atts:[], reorder:{}, asst:null, asstMore:false
+};
+const SECTIONS = {priority:'Top Priority', schedule:'Schedule', inbox:'Inbox', todo:'To Do List', shopping:'Shopping List', meals:'Meal Plan', water:'Water', notes:'Notes'};
+const DEFAULT_LAYOUT = Object.keys(SECTIONS).map(k=>({key:k,open:true,show:true}));
+
+/* ---------------- helpers ---------------- */
+function today(){ const d=new Date(); return iso(d); }
+function iso(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function fromIso(s){ const [y,m,d]=s.split('-').map(Number); return new Date(y,m-1,d); }
+function addDays(s,n){ const d=fromIso(s); d.setDate(d.getDate()+n); return iso(d); }
+function weekOf(s){ const d=fromIso(s); d.setDate(d.getDate()-d.getDay()); const out=[]; for(let i=0;i<7;i++){out.push(iso(d)); d.setDate(d.getDate()+1);} return out; }
+const DOW=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+function longDate(s){ const d=fromIso(s); return DOW[d.getDay()]+', '+MON[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear(); }
+function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function h(html){ const t=document.createElement('template'); t.innerHTML=html.trim(); return t.content.firstElementChild; }
+function isMobile(){ return window.innerWidth<900; }
+function fmtTime(isoStr){ const d=new Date(isoStr); let hh=d.getHours(), mm=String(d.getMinutes()).padStart(2,'0'); const ap=hh>=12?'PM':'AM'; hh=hh%12||12; return hh+':'+mm+' '+ap; }
+function toast(msg){ const t=h(`<div class="toast">${esc(msg)}</div>`); document.body.appendChild(t); setTimeout(()=>t.remove(),2600); }
+function fail(e){ console.error(e); toast(e?.message||String(e)); }
+async function rpc(name,args){ const {data,error}=await sb.rpc(name,args||{}); if(error) throw error; return data; }
+async function fn(name,body){
+  const {data:{session}}=await sb.auth.getSession();
+  const r=await fetch(FN+name,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,'apikey':SUPABASE_KEY},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){ const e=new Error(d.error||('HTTP '+r.status)); e.status=r.status; throw e; }
+  return d;
+}
+function sinceLabel(created, sel){ const c=created.slice(0,10); if(c>=sel) return ''; const d=fromIso(c); const diff=(fromIso(sel)-d)/864e5; return diff<7?'since '+DOW[d.getDay()].slice(0,3):'since '+(d.getMonth()+1)+'/'+d.getDate(); }
+
+/* ---------------- auth ---------------- */
+async function boot(){
+  if(location.hash.includes('access_token=')) history.replaceState(null,'',location.pathname+location.search);
+  if(DEMO){ demoState(); S.user={id:'demo',email:'demo@example.com'}; renderApp(); loadBudget(); handleQuickAddParam(); return; }
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){ renderAuth(); return; }
+  S.user=session.user;
+  await afterLogin();
+}
+function renderAuth(msg){
+  document.getElementById('app').innerHTML=`<div class="auth"><h1>Daily Planner</h1>
+    <input id="em" type="email" placeholder="Email" autocomplete="username">
+    <input id="pw" type="password" placeholder="Password (8+ for a new account)" autocomplete="current-password">
+    <div class="err" id="aerr">${esc(msg||'')}</div>
+    <button class="btn" id="go" style="width:100%">Sign in</button>
+    <button class="btn sec" id="google" style="width:100%;margin-top:8px">Continue with Google</button>
+    <div style="display:flex;justify-content:space-between;margin-top:12px"><button id="signup" style="color:var(--accent);font-size:13px">Create an account</button><button id="forgot" style="color:var(--accent);font-size:13px">Forgot password?</button></div></div>`;
+  document.getElementById('google').onclick=async()=>{ const {error}=await sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+'/'}}); if(error) document.getElementById('aerr').textContent=error.message; };
+  document.getElementById('signup').onclick=async()=>{ const em=document.getElementById('em').value.trim(), pw=document.getElementById('pw').value, er=document.getElementById('aerr');
+    if(!em||pw.length<8){ er.textContent='Type your email and a password of 8+ characters, then tap Create an account.'; return; }
+    const {data,error}=await sb.auth.signUp({email:em,password:pw,options:{emailRedirectTo:location.origin+'/'}}); if(error){ er.textContent=error.message; return; }
+    if(data.session){ S.user=data.user; await afterLogin(); } else er.textContent='Check your email to confirm the account, then sign in.'; };
+  document.getElementById('forgot').onclick=async()=>{ const em=document.getElementById('em').value.trim(); if(!em){ document.getElementById('aerr').textContent='Type your email first.'; return; }
+    const {error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname}); document.getElementById('aerr').textContent=error?error.message:'Check your email for the reset link.'; };
+  const go=async()=>{ const em=document.getElementById('em').value.trim(), pw=document.getElementById('pw').value;
+    const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});
+    if(error){ document.getElementById('aerr').textContent=error.message; return; }
+    S.user=data.user; await afterLogin(); };
+  document.getElementById('go').onclick=go;
+  document.getElementById('pw').onkeydown=e=>{ if(e.key==='Enter') go(); };
+}
+/* 09 Standard – Sign-in & Access: gate first, waiting screen for uninvited accounts, never a blank page, never an auto sign-out. */
+async function afterLogin(){
+  try{
+    const {data:{session}}=await sb.auth.getSession();
+    if(!session){ renderAuth('Sign-in did not stick — try again.'); return; }
+    S.user=session.user;
+    const gate=await rpc('todo_gate');
+    if(!gate){ renderWaiting(); return; }
+    const invited=await rpc('core_has_access',{p_app:'todo'});
+    if(invited) await rpc('todo_bootstrap');           // invited: normal first-run setup
+    await handleGoogleReturn();
+    await loadAll();
+    if(!S.lists.length&&!S.projects.length){ renderWaiting(); return; }   // gate passed but nothing to show yet
+    renderApp();
+    handleQuickAddParam();
+  }catch(e){ console.error(e); renderWaiting('Could not load Daily Planner: '+(e?.message||e)); }
+}
+function renderWaiting(err){
+  const em=S.user?.email||'';
+  document.getElementById('app').innerHTML=`<div class="auth"><h1>Daily Planner</h1>
+    <div style="color:var(--mute);font-size:13px;margin-bottom:10px">Signed in as ${esc(em)}.</div>
+    ${err?`<div class="err" style="margin-bottom:10px">${esc(err)}</div>`:`<div style="font-size:14px;line-height:1.45;margin-bottom:14px">Your account is ready. Start a blank planner of your own, or wait for someone to share with you and tap Check again.</div>`}
+    ${err?`<button class="btn" id="w-again" style="width:100%">Try again</button>`:`<button class="btn" id="w-start" style="width:100%">Start a blank planner</button><button class="btn sec" id="w-again" style="width:100%;margin-top:8px">Check again</button>`}
+    <button class="btn sec" id="w-out" style="width:100%;margin-top:8px">Sign out</button></div>`;
+  const st=document.getElementById('w-start'); if(st) st.onclick=async()=>{ st.disabled=true; try{ await rpc('todo_start_blank'); location.reload(); }catch(e){ st.disabled=false; toast(e.message||String(e)); } };
+  document.getElementById('w-again').onclick=()=>afterLogin();
+  document.getElementById('w-out').onclick=async()=>{ await sb.auth.signOut({scope:'local'}); location.reload(); };
+}
+
+/* ---------------- data ---------------- */
+async function loadAll(){
+  const [settings,lists,projects,pcounts]=await Promise.all([
+    sb.from('todo_settings').select('*').eq('owner_id',S.user.id).maybeSingle(),
+    sb.from('todo_lists').select('*').order('sort_order').order('created_at'),
+    sb.from('todo_projects').select('*').eq('archived',false).order('event_date',{nullsFirst:false}),
+    sb.from('todo_v_project_counts').select('*')
+  ]);
+  for(const r of [settings,lists,projects,pcounts]) if(r.error) throw r.error;
+  S.settings=settings.data||{}; S.lists=lists.data; S.projects=projects.data; S.pcounts=pcounts.data;
+  S.mealView=S.settings.meal_view||'day';
+  if(S.settings.appearance&&Object.keys(S.settings.appearance).length) applyAppearance(S.settings.appearance);
+  if(!S.shopTab){ const g=S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id); S.shopTab=g?.id||null; }
+  await loadDay();
+  loadBudget(); loadAsst();
+  rpc('todo_google_connected').then(v=>{ S.gconnected=!!v; if(S.gconnected) loadEvents(S.date); else render(); }).catch(()=>{});
+}
+async function loadDay(){
+  const week=weekOf(S.date), d0=week[0], d6=week[6];
+  const [items,meals,water,note,top,links,marks,atts]=await Promise.all([
+    sb.from('todo_items').select('*').order('sort_order').order('created_at'),
+    sb.from('todo_meals').select('*').eq('owner_id',S.user.id).gte('date',d0).lte('date',d6),
+    sb.from('todo_water').select('*').eq('owner_id',S.user.id).eq('date',S.date).maybeSingle(),
+    sb.from('todo_notes').select('*').eq('owner_id',S.user.id).eq('date',S.date).maybeSingle(),
+    sb.from('todo_v_top_priority').select('*'),
+    sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id),
+    sb.from('todo_event_marks').select('*').eq('owner_id',S.user.id),
+    sb.from('todo_attachments').select('*').order('created_at')
+  ]);
+  for(const r of [items,meals,water,note,top,links]) if(r.error) throw r.error;
+  S.items=items.data; S.meals=meals.data; S.water=water.data; S.note=note.data; S.top=top.data; S.links=links.data; S.marks=marks.error?[]:marks.data; S.atts=atts.error?[]:atts.data;
+}
+async function refreshItems(){ const r=await sb.from('todo_items').select('*').order('sort_order').order('created_at'); if(r.error) throw r.error; S.items=r.data;
+  const t=await sb.from('todo_v_top_priority').select('*'); if(!t.error) S.top=t.data;
+  const c=await sb.from('todo_v_project_counts').select('*'); if(!c.error) S.pcounts=c.data; render(); }
+async function saveSettings(patch){ Object.assign(S.settings,patch); if(DEMO) return;
+  const {error}=await sb.from('todo_settings').upsert({owner_id:S.user.id,...patch,updated_at:new Date().toISOString()}); if(error) fail(error); }
+function layout(){ let l=S.settings.section_layout; if(!Array.isArray(l)||!l.length) l=DEFAULT_LAYOUT; const keys=l.map(x=>x.key); for(const k of Object.keys(SECTIONS)) if(!keys.includes(k)){ const row={key:k,open:true,show:true}, at=k==='inbox'?l.findIndex(x=>x.key==='todo'):-1; if(at>=0) l=[...l.slice(0,at),row,...l.slice(at)]; else l=[...l,row]; } return l; }
+
+/* ---------------- Google ---------------- */
+function googleConnect(){
+  const p=new URLSearchParams({client_id:GOOGLE_CLIENT_ID,redirect_uri:location.origin,response_type:'code',scope:'https://www.googleapis.com/auth/calendar',access_type:'offline',prompt:'consent',include_granted_scopes:'true'});
+  location.href='https://accounts.google.com/o/oauth2/v2/auth?'+p;
+}
+async function handleGoogleReturn(){
+  const q=new URLSearchParams(location.search); const code=q.get('code');
+  if((q.get('state')||'').startsWith('asst.')){ await handleMailReturn(q); return; }
+  if(!code) return;
+  history.replaceState(null,'',location.pathname);
+  try{ await fn('todo-google',{action:'exchange',code,redirect_uri:location.origin}); toast('Google Calendar connected'); }
+  catch(e){ fail(e); }
+}
+async function loadCalendars(){ if(S.calendars||DEMO) return; try{ const d=await fn('todo-google',{action:'calendars'}); S.calendars=d.calendars; }catch(e){ if(e.status===409) S.gconnected=false; else fail(e); } }
+async function loadEvents(date,force){
+  if(DEMO) return;
+  if(S.events[date]&&!force){ render(); return; }
+  S.loadingEvents=true; render();
+  try{
+    const d=await fn('todo-google',{action:'events',time_min:fromIso(date).toISOString(),time_max:fromIso(addDays(date,1)).toISOString()});
+    S.events[date]=d.events;
+  }catch(e){ if(e.status===409){ S.gconnected=false; } else fail(e); }
+  S.loadingEvents=false; render();
+}
+
+/* ---------------- render root ---------------- */
+function renderApp(){
+  const app=document.getElementById('app');
+  app.innerHTML='<div class="page"><header></header><div id="main"></div></div>';
+  render();
+}
+function render(){
+  const main=document.getElementById('main'); if(!main) return;
+  renderHeader();
+  if(S.view==='daily') renderDaily(main);
+  else if(S.view==='projects') renderProjects(main);
+  else if(S.view==='project') renderProject(main);
+  else if(S.view==='settings') renderSettings(main);
+  else if(S.view==='accounts') renderAccounts(main);
+}
+function renderHeader(){
+  const hd=document.querySelector('header'); const week=weekOf(S.date); const t=today();
+  const showDays=S.view==='daily';
+  hd.innerHTML=`<div class="hdr-top"><div class="title">Daily Planner</div>${BOARD?`<div class="clock" id="clock">${clockStr()}</div>`:''}
+    <div class="datebox"><div class="d">${S.view==='daily'?`<span class="dl">DATE:</span><span class="pill">${longDate(S.date)}</span>`:''}</div>
+    ${showDays?`<div class="days"><button class="arrow" data-w="-1">‹</button>${week.map(d=>{const x=fromIso(d);return `<button data-d="${d}" class="${d===S.date?'on':''} ${d===t?'today':''}">${DOW[x.getDay()][0]}</button>`;}).join('')}<button class="arrow" data-w="1">›</button></div>`:''}
+    </div></div>
+    <div class="nav">${['daily','projects'].map(v=>`<button data-v="${v}" class="${S.view===v||(v==='projects'&&S.view==='project')?'on':''}">${v[0].toUpperCase()+v.slice(1)}</button>`).join(' · ')}${BOARD?'':' · <button data-board="1">Board</button>'} · <button data-v="settings" class="${S.view==='settings'||S.view==='accounts'?'on':''}">Settings</button>
+    ${S.view==='daily'&&S.date!==t?` · <button data-today="1">Today</button>`:''}${BOARD?` · <button data-exit="1">Exit board</button>`:''}</div>`;
+  const ex=hd.querySelector('[data-exit]'); if(ex) ex.onclick=()=>{ location.search=''; };
+  const bb=hd.querySelector('[data-board]'); if(bb) bb.onclick=()=>{ location.search='?board'; };
+  hd.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>goDate(b.dataset.d));
+  hd.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>goDate(addDays(S.date,7*Number(b.dataset.w))));
+  hd.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ S.view=b.dataset.v; S.project=null; render(); });
+  const tb=hd.querySelector('[data-today]'); if(tb) tb.onclick=()=>goDate(t);
+  const dl=hd.querySelector('.dl'); if(dl&&isMobile()) dl.remove();
+}
+function clockStr(){ const d=new Date(); let hh=d.getHours(); const ap=hh>=12?'PM':'AM'; hh=hh%12||12; return hh+':'+String(d.getMinutes()).padStart(2,'0')+' '+ap; }
+async function goDate(d){ S.date=d; try{ await loadDay(); }catch(e){ fail(e); } render(); if(S.gconnected) loadEvents(d); }
+
+/* ---------------- daily ---------------- */
+function renderDaily(main){
+  const L=layout();
+  const builders={priority:secPriority, schedule:secSchedule, inbox:secInbox, todo:secTodo, shopping:secShopping, meals:secMeals, water:secWater, notes:secNotes};
+  if(isMobile()){
+    main.innerHTML=''; const hiddenKeys=[];
+    for(const s of L){ if(s.key==='inbox'&&!S.asst) continue; if(!s.show){ hiddenKeys.push(s.key); continue; } const el=builders[s.key](); if(!s.open) el.classList.add('closed'); wireSection(el,s.key); main.appendChild(el); }
+    if(hiddenKeys.length){ const a=h(`<div class="addsec"><b>+ Add section</b></div>`); for(const k of hiddenKeys){ const b=h(`<button>${SECTIONS[k]}</button>`); b.onclick=()=>setLayout(k,{show:true}); a.appendChild(b);} main.appendChild(a); }
+  } else {
+    main.innerHTML='';
+    const pr=secPriority(); pr.classList.add('prio'); main.appendChild(pr);
+    const grid=h('<div class="grid"></div>'); const c1=h('<div class="col"></div>'), c2=h('<div class="col"></div>');
+    if(BOARD){ c1.append(secTodo()); c2.append(secSchedule()); }
+    else { if(S.asst&&layout().find(x=>x.key==='inbox').show) c1.append(secInbox()); c1.append(secTodo(),secMeals(),secShopping()); c2.append(secSchedule(),secNotes()); }
+    grid.append(c1,c2); main.appendChild(grid);
+    requestAnimationFrame(()=>{
+      const t=c1.querySelector('section[data-key=todo]'); const body=t.querySelector('.body');
+      c1.style.height='0px'; const H=c2.getBoundingClientRect().height;
+      c1.style.height=''; body.style.height='0px'; t.style.flex='0 0 auto';
+      const gap=parseFloat(getComputedStyle(c1).rowGap||getComputedStyle(c1).gap)||0;
+      const kids=[...c1.children]; const others=kids.reduce((a,k)=>a+k.getBoundingClientRect().height,0)+gap*(kids.length-1);
+      t.style.flex=''; let avail=H-others; if(avail<252) avail=252;
+      const RH=rowH(); const minLines=Number(appearance().todo_lines)||0; if(minLines&&avail<minLines*RH) avail=minLines*RH;
+      body.style.height=(Math.floor(avail/RH)*RH)+'px';
+      // if To Do pushed the left column taller than the right, stretch the right so Notes fills the gap
+      c2.style.minHeight=''; const h1=c1.getBoundingClientRect().height; if(h1>H+1) c2.style.minHeight=h1+'px';
+      if(t._fill) t._fill();
+      if(BOARD){ const sec=c2.querySelector('.sched'); const tbl=sec&&sec.querySelector('table');
+        if(tbl&&tbl.rows.length>1){ const cs=getComputedStyle(sec); const pad=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom);
+          const h2=sec.querySelector('h2').getBoundingClientRect().height; const th=tbl.rows[0].getBoundingClientRect().height;
+          const avail=sec.clientHeight-pad-h2-th-4; const trs=[...tbl.rows].slice(1); const rh=Math.max(34,Math.floor(avail/trs.length));
+          trs.forEach(tr=>{ tr.style.height=rh+'px'; }); } }
+    });
+  }
+}
+function setLayout(key,patch){ const L=layout().map(s=>s.key===key?{...s,...patch}:s); saveSettings({section_layout:L}); render(); }
+function secHead(key,extraHtml){
+  return `<h2><span class="grip" title="Drag to move"></span><span class="lbl">${SECTIONS[key]}</span>${extraHtml||''}<button class="chev" title="Collapse"></button><button class="x" title="Hide section">×</button></h2>`;
+}
+function wireSection(el,key){
+  el.querySelector('.chev').onclick=()=>setLayout(key,{open:el.classList.contains('closed')});
+  el.querySelector('.x').onclick=()=>setLayout(key,{show:false});
+  const grip=el.querySelector('.grip');
+  grip.onpointerdown=e=>{ e.preventDefault(); startDrag(el,e); };
+}
+function startDrag(el,e){
+  const main=el.parentElement; el.classList.add('drag'); el.setPointerCapture?.(e.pointerId);
+  const move=ev=>{ const secs=[...main.querySelectorAll('section')].filter(s=>s!==el);
+    for(const s of secs){ const r=s.getBoundingClientRect(); const mid=r.top+r.height/2;
+      if(ev.clientY<mid && s.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING){ main.insertBefore(el,s); break; }
+      if(ev.clientY>mid && s.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_PRECEDING){ s.after(el); break; } } };
+  const up=()=>{ el.classList.remove('drag'); window.removeEventListener('pointermove',move); window.removeEventListener('pointerup',up);
+    const order=[...main.querySelectorAll('section')].map(s=>s.dataset.key); const L=layout(); const shown=L.filter(s=>s.show).sort((a,b)=>order.indexOf(a.key)-order.indexOf(b.key)); const hidden=L.filter(s=>!s.show); saveSettings({section_layout:[...shown,...hidden]}); };
+  window.addEventListener('pointermove',move); window.addEventListener('pointerup',up);
+}
+
+/* ---- Top Priority ---- */
+function topRows(){
+  const limit=addDays(S.date,30);
+  let rows=S.top.filter(r=>!r.due_date||r.due_date<=limit||r.urgent||r.priority);
+  const br=budgetTopRow(); if(br) rows=[br,...rows];
+  for(const x of kwEvents('priority')){ const mk=markFor(kwKey(x.ev)); if(mk.hidden||mk.done) continue; rows.push({id:kwKey(x.ev),kind:'kw',ev:x.ev,title:x.title,urgent:false,priority:true,due_date:S.date}); }
+  rows.sort((a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9')));
+  return rows;
+}
+function tagsFor(r){
+  let s=''; if(r.urgent) s+=`<span class="tag urg">Urgent</span>`; else if(r.priority) s+=`<span class="tag pri">Priority</span>`;
+  if(r.project_name) s+=`<span class="tag proj">${esc(r.project_name)}</span>`;
+  else if(r.kind==='calendar'||r.kind==='kw') s+=`<span class="tag src">Calendar</span>`;
+  else if(r.kind==='budget') s+=`<span class="tag src">Budget</span>`;
+  else if(r.list_kind==='shopping') s+=`<span class="tag src">${esc(r.list_name)}</span>`;
+  else s+=`<span class="tag src">To Do</span>`;
+  return s;
+}
+function secPriority(){
+  const sec=h(`<section data-key="priority">${secHead('priority',`<button class="act" data-add>+ Add</button>`)}<div class="prio-grid"></div></section>`);
+  sec.querySelector('[data-add]').onclick=()=>addTaskSheet(S.lists.find(l=>l.kind==='todo'&&!l.project_id),{priority:true});
+  const g=sec.querySelector('.prio-grid'); const all=topRows(); const cap=isMobile()?8:6;
+  const prow=r=>{ const row=h(`<div class="row"><div class="box"></div><div class="t">${esc(r.kind==='calendar'?String(r.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||r.title:r.title)}</div>${tagsFor(r)}</div>`);
+    if(r.kind==='item') row.querySelector('.box').onclick=()=>setItem(r.id,{done:true}); else if(r.kind==='budget') row.querySelector('.box').onclick=()=>budgetDone(true); else if(r.kind==='kw') row.querySelector('.box').onclick=()=>setMark(r.id,{done:true}); else if(r.kind==='calendar') row.querySelector('.box').onclick=()=>calendarDone(r); else row.querySelector('.box').style.visibility='hidden';
+    if(r.kind==='budget') row.ondblclick=budgetMenu; return row; };
+  if(!all.length) g.appendChild(h(`<div class="empty ${isMobile()?'':'line'}">Nothing flagged. Tap ⋯ on any line to mark it Priority or Urgent.</div>`));
+  const shown=all.length>cap?all.slice(0,cap-1):all;
+  for(const r of shown) g.appendChild(prow(r));
+  if(all.length>cap) g.appendChild(moreRow(all.length-shown.length,'Top Priority',()=>all.map(prow)));
+  return sec;
+}
+
+/* ---- "More" row + pop-out list (desktop) ---- */
+function moreRow(n, title, buildRows){
+  const row=h(`<div class="row morerow"><button>More (${n}) ›</button></div>`);
+  row.querySelector('button').onclick=()=>{
+    const sh=sheet(`<h3>${esc(title)}</h3><div class="morelist"></div><div class="actions"><button class="btn sec" data-close>Close</button></div>`);
+    const ml=sh.querySelector('.morelist'); for(const r of buildRows()) ml.appendChild(r);
+    ml.addEventListener('click',e=>{ if(e.target.closest('.box')) setTimeout(closeSheet,80); });
+  };
+  return row;
+}
+
+/* ---- blank ruled lines (desktop): type on the line to add ---- */
+function blankRow(list_id, placeholder){
+  const row=h(`<div class="row blank"><div class="box"></div><input placeholder="${esc(placeholder||'')}"></div>`);
+  const inp=row.querySelector('input'); let busy=false;
+  const commit=async()=>{ const v=inp.value.trim(); if(!v||busy||!list_id) return; busy=true; inp.value=''; await addItem(list_id,v); };
+  inp.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); commit(); } };
+  inp.onblur=commit;
+  return row;
+}
+function fillBlanks(body, list_id, placeholder, rowH, min){
+  // after mount: add empty ruled lines until the body is full (desktop only)
+  const used=[...body.children].reduce((a,c)=>a+c.getBoundingClientRect().height,0);
+  let n=Math.floor((body.clientHeight-used)/rowH); if(!isFinite(n)) n=0; n=Math.max(min||0,n);
+  for(let i=0;i<n;i++) body.appendChild(blankRow(list_id, i===0?placeholder:''));
+}
+
+/* ---- To Do ---- */
+function dailyTodoList(){ return S.lists.find(l=>l.kind==='todo'&&!l.project_id&&l.owner_id===S.user.id); }
+function itemRow(it,opts={}){
+  const since=opts.rollover?sinceLabel(it.created_at,S.date):'';
+  const row=h(`<div class="row ${it.done?'done':''}" data-id="${it.id}"><span class="grip rg" title="Drag to reorder"></span><div class="box"></div><div class="t">${esc(it.title)}${it.duration_min?`<span class="roll">· ${durLabel(it.duration_min)}</span>`:''}${attsOf(it.id).length?`<span class="roll" title="Attachments">📎${attsOf(it.id).length}</span>`:''}${since?`<span class="roll">· ${since}</span>`:''}</div>
+    ${it.urgent?'<span class="tag urg">Urgent</span>':it.priority?'<span class="tag pri">Priority</span>':''}${it.source?`<span class="tag src">${esc(it.source)}</span>`:''}<button class="more">⋯</button></div>`);
+  row.querySelector('.box').onclick=()=>setItem(it.id,{done:!it.done});
+  row.querySelector('.more').onclick=()=>itemMenu(it);
+  if(!it.done) row.onpointerdown=e=>{ if(!row.closest('section.rmode')) return; e.preventDefault(); startRowDrag(row,e); }; else row.querySelector('.grip').style.visibility='hidden';
+  return row;
+}
+function secTodo(){
+  const list=dailyTodoList();
+  const sec=h(`<section data-key="todo" class="${S.reorder.todo?'rmode':''}">${secHead('todo',`<button class="act pen ${S.reorder.todo?'on':''}" data-pen="todo" title="Reorder">✎</button><button class="act" data-add>+ Add</button>`)}<div class="body"></div></section>`);
+  sec.querySelector('[data-pen]').onclick=()=>{ S.reorder.todo=!S.reorder.todo; render(); };
+  const b=sec.querySelector('.body');
+  if(list){
+    const mine=S.items.filter(i=>i.list_id===list.id);
+    const open=mine.filter(i=>!i.done&&(!i.due_date||i.due_date<=S.date)&&i.created_at.slice(0,10)<=S.date);
+    const later=mine.filter(i=>!i.done&&i.due_date&&i.due_date>S.date).sort((a,b)=>a.due_date.localeCompare(b.due_date));
+    const doneToday=mine.filter(i=>i.done&&(i.done_at||'').slice(0,10)===S.date);
+    open.sort(byOrder);
+    for(const it of open) b.appendChild(itemRow(it,{rollover:true}));
+    for(const r of kwLines('todo')) b.appendChild(r);
+    for(const it of later){ const r=itemRow(it); r.querySelector('.t').insertAdjacentHTML('beforeend',`<span class="roll">· due ${it.due_date.slice(5).replace('-','/')}</span>`); b.appendChild(r); }
+    for(const it of doneToday) b.appendChild(itemRow(it));
+    if(!open.length&&!later.length&&!doneToday.length&&!b.children.length) b.appendChild(h('<div class="empty">Nothing on the list.</div>'));
+  }
+  const br=budgetRow(); if(br) b.appendChild(br);
+  const prow=(p,ingrp)=>{ const row=h(`<div class="row pinned ${ingrp?'ingrp':''}"><div style="width:20px;flex:none"></div><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a></div><span class="count">${openCount(p.id)}</span></div>`);
+    row.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); }; return row; };
+  for(const p of S.projects.filter(p=>!p.group_name)) b.appendChild(prow(p,false));
+  for(const [g,ps] of projectGroups()){ const gr=groupRow(g,ps,()=>render()); gr.classList.add('row','pinned'); b.appendChild(gr);
+    if(grpOpen(g)) for(const p of ps) b.appendChild(prow(p,true)); }
+  if(isMobile()){
+    const add=h(`<div class="addrow"><input placeholder="Add a task…"><button>Add</button></div>`);
+    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v||!list) return; add.querySelector('input').value=''; await addItem(list.id,v); };
+    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
+    b.appendChild(add);
+    sec.querySelector('[data-add]').onclick=()=>addTaskSheet(list);
+  } else {
+    sec.querySelector('.empty')?.remove();
+    sec._fill=()=>{
+      const cap=Math.max(1,Math.floor(b.clientHeight/rowH())); const rows=[...b.children];
+      /* Budget and project rows are pinned: when space runs out, tasks go to "More", never the pinned rows. */
+      const pinned=rows.filter(r=>r.classList.contains('pinned')), tasks=rows.filter(r=>!r.classList.contains('pinned'));
+      if(rows.length>cap){ const keep=Math.max(0,cap-1-pinned.length); const hidden=tasks.length-keep; tasks.slice(keep).forEach(r=>r.remove());
+        const rebuild=()=>{ const t=secTodo(); return [...t.querySelector('.body').children].filter(r=>!r.classList.contains('blank')&&!r.classList.contains('morerow')&&!r.classList.contains('pinned')); };
+        if(hidden>0){ const mr=moreRow(hidden,'To Do List',rebuild); b.insertBefore(mr,pinned[0]||null); } return; }
+      fillBlanks(b, list?.id, 'Add a task…', rowH(), 1); };
+    sec.querySelector('[data-add]').onclick=()=>addTaskSheet(list);
+  }
+  return sec;
+}
+
+/* ---- Add a task (sheet): type it, or pick one of the day's calendar events ---- */
+const DURS=[['','—'],[15,'15 min'],[30,'30 min'],[45,'45 min'],[60,'1 hr'],[90,'1½ hr'],[120,'2 hr'],[180,'3 hr'],[240,'4 hr'],[480,'All day']];
+function durLabel(n){ n=Number(n)||0; const f=DURS.find(d=>d[0]===n); if(f) return f[1]; return n>=60?(n/60).toFixed(n%60?1:0)+' hr':n+' min'; }
+function durSelect(id,val){ return `<select id="${id}">${DURS.map(([v,l])=>`<option value="${v}" ${String(v)===String(val||'')?'selected':''}>${l}</option>`).join('')}</select>`; }
+function addTaskSheet(list,preset={}){
+  if(!list){ toast('No To Do list yet'); return; }
+  let evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id));
+  const evDur=e=>e.all_day?null:Math.round((new Date(e.end)-new Date(e.start))/60000)||null;
+  const evDate=e=>String(e.start).slice(0,10);
+  const sh=sheet(`<h3>Add a task</h3>
+    ${S.gconnected?`<label style="display:flex;align-items:center;gap:10px">From calendar <span class="toggle" id="at-range">${[[0,'Today'],[7,'7 days'],[30,'30 days']].map(([n,l])=>`<button data-n="${n}" class="${n===0?'on':''}">${l}</button>`).join('')}</span></label><select id="at-ev"></select>`:''}
+    <label>Task</label><input type="text" id="at-title" placeholder="What needs doing?">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due date</label><input type="date" id="at-due" value="${S.date}"></div><div><label>Duration</label>${durSelect('at-dur','')}</div></div>
+    <label>Project</label>${projectSelect('at-proj',list.project_id||'')}
+    ${list.project_id&&projectLists(list.project_id).length>1?`<label>List</label>${listSelect('at-list',list.project_id,list.id)}`:''}
+    <div class="opt"><span class="t">Priority</span><button class="sw ${preset.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${preset.urgent?'on':''}" data-k="urgent"></button></div>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="at-save">Add</button></div>`);
+  const title=sh.querySelector('#at-title'); setTimeout(()=>title.focus(),50);
+  const evSel=sh.querySelector('#at-ev');
+  const fillEvs=()=>{ if(!evSel) return; let last=''; evSel.innerHTML=`<option value="">${evs.length?'Pick an event…':'Nothing on the calendar'}</option>`+evs.map((e,i)=>{ const d=evDate(e); const hd=d!==last?`<option disabled>— ${longDate(d).replace(/, \d{4}$/,'')} —</option>`:''; last=d; return hd+`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`; }).join(''); };
+  fillEvs();
+  if(evSel){
+    evSel.onchange=()=>{ const e=evs[Number(evSel.value)]; if(!e) return; const m=kwMatch(e); title.value=m?m.title:String(e.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||e.title; sh.querySelector('#at-due').value=evDate(e); const d=evDur(e); if(d) sh.querySelector('#at-dur').value=String(DURS.find(x=>x[0]===d)?d:''); };
+    sh.querySelectorAll('#at-range button').forEach(b=>b.onclick=async()=>{ sh.querySelectorAll('#at-range button').forEach(x=>x.classList.toggle('on',x===b)); const n=Number(b.dataset.n);
+      if(n===0){ evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)); fillEvs(); return; }
+      evSel.innerHTML='<option>Loading…</option>';
+      try{ const d=DEMO?{events:demoRangeEvents(n)}:await fn('todo-google',{action:'events',time_min:fromIso(S.date).toISOString(),time_max:fromIso(addDays(S.date,n+1)).toISOString(),time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+        evs=(d.events||[]).filter(e=>!hiddenCals().includes(e.calendar_id)).sort((a,b)=>String(a.start).localeCompare(String(b.start))); }catch(e){ fail(e); evs=[]; }
+      fillEvs(); });
+  }
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  const save=async()=>{ const t=title.value.trim(); if(!t){ title.focus(); return; }
+    const extra={due_date:sh.querySelector('#at-due').value||null,duration_min:Number(sh.querySelector('#at-dur').value)||null,priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')};
+    let pl=projectTodoList(sh.querySelector('#at-proj').value||null)||list;
+    const ls=sh.querySelector('#at-list'); if(ls&&ls.value&&(sh.querySelector('#at-proj').value||null)===(list.project_id||null)) pl=S.lists.find(l=>l.id===ls.value)||pl;
+    closeSheet(); await addItem(pl.id,t,extra); };
+  sh.querySelector('#at-save').onclick=save; title.onkeydown=e=>{ if(e.key==='Enter') save(); };
+}
+
+function projectTodoList(project_id){ return S.lists.find(l=>l.kind==='todo'&&(project_id?l.project_id===project_id:!l.project_id)); }
+function projectSelect(id,cur){ return `<select id="${id}"><option value="">— Daily To Do —</option>${S.projects.map(p=>`<option value="${p.id}" ${cur===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`; }
+async function addItem(list_id,title,extra={}){
+  if(DEMO){ S.items.push({id:'d'+Math.random(),list_id,title,done:false,created_at:S.date+'T12:00:00',...extra}); render(); return; }
+  const {error}=await sb.from('todo_items').insert({list_id,title,...extra}); if(error){ fail(error); return; } await refreshItems();
+}
+async function setItem(id,patch){
+  const it=S.items.find(i=>i.id===id); if(it) Object.assign(it,patch,patch.done!==undefined?{done_at:patch.done?new Date().toISOString():null}:{});
+  render();
+  if(DEMO) return;
+  const {error}=await sb.from('todo_items').update(patch).eq('id',id); if(error){ fail(error); } await refreshItems();
+}
+async function delItem(id){ if(DEMO){ S.items=S.items.filter(i=>i.id!==id); render(); return; } const {error}=await sb.from('todo_items').delete().eq('id',id); if(error) fail(error); await refreshItems(); }
+function itemMenu(it){
+  const sh=sheet(`<h3>${esc(it.title)}</h3>
+    <div class="opt"><span class="t">Priority</span><button class="sw ${it.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${it.urgent?'on':''}" data-k="urgent"></button></div>
+    <label>Rename</label><input type="text" id="it-title" value="${esc(it.title)}">
+    <label>Due date</label><input type="date" id="it-due" value="${it.due_date||''}">
+    <label>Duration</label>${durSelect('it-dur',it.duration_min)}
+    <label>Project</label>${projectSelect('it-proj',S.lists.find(l=>l.id===it.list_id)?.project_id||'')}
+    ${(()=>{ const pid=S.lists.find(l=>l.id===it.list_id)?.project_id; return pid&&projectLists(pid).length>1?`<label>List</label>${listSelect('it-list',pid,it.list_id)}`:''; })()}
+    <label>Attachments</label><div id="it-atts">${attsOf(it.id).map(a=>`<div class="ing"><a href="#" data-open="${esc(a.id)}" style="flex:1;color:var(--accent)">${esc(a.name)}</a><span style="color:var(--mute);font-size:12px">${fmtSize(a.size)}</span><button data-rm="${esc(a.id)}" title="Remove" style="color:var(--urgent)">×</button></div>`).join('')||'<div class="empty" style="padding:4px 0">None yet.</div>'}</div>
+    <label class="btn sec sm" style="display:inline-flex;cursor:pointer">+ Add file<input type="file" id="it-file" multiple style="display:none"></label>
+    <div class="actions"><button class="btn sec danger" id="it-del" style="color:#fff;background:var(--urgent);border:0">Delete</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="it-save">Save</button></div>`);
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{ b.classList.toggle('on'); });
+  sh.querySelector('#it-save').onclick=async()=>{
+    const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),title:sh.querySelector('#it-title').value.trim()||it.title,due_date:sh.querySelector('#it-due').value||null,duration_min:Number(sh.querySelector('#it-dur').value)||null};
+    const curPid=S.lists.find(l=>l.id===it.list_id)?.project_id||null, newPid=sh.querySelector('#it-proj').value||null;
+    if(newPid!==curPid){ const pl=projectTodoList(newPid); if(pl&&pl.id!==it.list_id) patch.list_id=pl.id; }
+    else { const ls=sh.querySelector('#it-list'); if(ls&&ls.value&&ls.value!==it.list_id) patch.list_id=ls.value; }
+    closeSheet(); await setItem(it.id,patch);
+  };
+  sh.querySelector('#it-del').onclick=async()=>{ closeSheet(); await delItem(it.id); };
+  sh.querySelector('#it-file').onchange=async e=>{ const files=[...e.target.files]; if(!files.length) return; closeSheet(); await uploadAtts(it,files); itemMenu(it); };
+  sh.querySelectorAll('[data-open]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); openAtt(a.dataset.open); });
+  sh.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{ closeSheet(); await removeAtt(b.dataset.rm); itemMenu(it); });
+}
+/* ---- Reorder: drag the grip, or Move up/down in the menu. Order is saved per list in sort_order. ---- */
+function byOrder(a,b){ return (a.sort_order-b.sort_order)||String(a.created_at).localeCompare(String(b.created_at)); }
+function openOf(list_id){ return S.items.filter(i=>i.list_id===list_id&&!i.done).sort(byOrder); }
+async function saveOrder(list_id,ids){
+  ids.forEach((id,n)=>{ const it=S.items.find(i=>i.id===id); if(it) it.sort_order=n+1; });
+  render(); if(DEMO) return;
+  const r=await Promise.all(ids.map((id,n)=>sb.from('todo_items').update({sort_order:n+1}).eq('id',id))); const bad=r.find(x=>x.error); if(bad) fail(bad.error);
+}
+function nudgeItem(it,dir){
+  const ids=openOf(it.list_id).map(i=>i.id); const i=ids.indexOf(it.id), j=i+dir; if(i<0||j<0||j>=ids.length) return;
+  [ids[i],ids[j]]=[ids[j],ids[i]]; saveOrder(it.list_id,ids);
+}
+function startRowDrag(row,e){
+  const parent=row.parentElement; const grip=row; row.classList.add('drag'); grip.setPointerCapture?.(e.pointerId);
+  const sibs=()=>[...parent.querySelectorAll('.row[data-id]:not(.done)')].filter(r=>r!==row);
+  const move=ev=>{ for(const r of sibs()){ const b=r.getBoundingClientRect(); const mid=b.top+b.height/2;
+      if(ev.clientY<mid&&r.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING){ parent.insertBefore(row,r); break; }
+      if(ev.clientY>mid&&r.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_PRECEDING){ r.after(row); break; } } };
+  const up=()=>{ row.classList.remove('drag'); grip.removeEventListener('pointermove',move); grip.removeEventListener('pointerup',up); grip.removeEventListener('pointercancel',up);
+    const it=S.items.find(i=>i.id===row.dataset.id); if(!it) return;
+    const ids=[...parent.querySelectorAll('.row[data-id]:not(.done)')].map(r=>r.dataset.id).filter(id=>S.items.find(i=>i.id===id&&i.list_id===it.list_id));
+    const cur=openOf(it.list_id).map(i=>i.id); if(ids.join()!==cur.join()) saveOrder(it.list_id,ids); };
+  grip.addEventListener('pointermove',move); grip.addEventListener('pointerup',up); grip.addEventListener('pointercancel',up);
+}
+/* ---- Attachments (private bucket todo-attachments; rows in todo_attachments) ---- */
+const ATT_BUCKET='todo-attachments';
+function attsOf(item_id){ return S.atts.filter(a=>a.item_id===item_id); }
+function fmtSize(n){ n=Number(n)||0; return n>1048576?(n/1048576).toFixed(1)+' MB':n>1024?Math.round(n/1024)+' KB':n+' B'; }
+async function uploadAtts(it,files){
+  for(const f of files){
+    if(f.size>26214400){ toast(f.name+' is over 25 MB'); continue; }
+    if(DEMO){ S.atts.push({id:'a'+Math.random(),item_id:it.id,name:f.name,size:f.size,path:'demo'}); continue; }
+    const safe=f.name.replace(/[^\w.\-() ]+/g,'_'); const path=`${S.user.id}/${it.id}/${crypto.randomUUID()}-${safe}`;
+    const up=await sb.storage.from(ATT_BUCKET).upload(path,f,{contentType:f.type||'application/octet-stream'}); if(up.error){ fail(up.error); continue; }
+    const {data,error}=await sb.from('todo_attachments').insert({item_id:it.id,name:f.name,path,size:f.size,mime:f.type||null}).select().single();
+    if(error){ fail(error); await sb.storage.from(ATT_BUCKET).remove([path]); continue; }
+    S.atts.push(data);
+  }
+  toast(files.length>1?files.length+' files attached':'Attached'); render();
+}
+async function openAtt(id){
+  const a=S.atts.find(x=>x.id===id); if(!a) return;
+  if(DEMO){ toast('Demo: would open '+a.name); return; }
+  const {data,error}=await sb.storage.from(ATT_BUCKET).createSignedUrl(a.path,3600); if(error){ fail(error); return; }
+  window.open(data.signedUrl,'_blank','noopener');
+}
+async function removeAtt(id){
+  const a=S.atts.find(x=>x.id===id); if(!a) return;
+  S.atts=S.atts.filter(x=>x.id!==id); render(); if(DEMO) return;
+  const {error}=await sb.from('todo_attachments').delete().eq('id',id); if(error){ fail(error); return; }
+  await sb.storage.from(ATT_BUCKET).remove([a.path]);
+}
+
+/* ---- Budget row ---- */
+async function loadBudget(){
+  if(DEMO){ S.budget={payday:{count:6,amount:350.65,late_count:2,late_amount:120.40,through:S.date},month:{count:8,amount:849.46,late_count:2,late_amount:120.40,through:S.date}}; render(); return; }
+  if((S.settings.budget_window||'payday')==='off'){ S.budget=null; return; }
+  try{ S.budget=await rpc('bud_todo_summary'); }catch(e){ S.budget=null; /* no Budget access or function missing: row just doesn't show */ }
+  render();
+}
+function money(n){ return '$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function budgetRow(){
+  const w=S.settings.budget_window||'payday'; if(w==='off'||!S.budget) return null;
+  const b=S.budget[w]; if(!b) return null;
+  const late=Number(b.late_count)>0;
+  const f=S.settings.budget_flags||{};
+  const done=f.done_date===S.date;
+  const row=h(`<div class="row pinned ${done?'done':''}"><div class="box"></div><div class="t">${esc(budgetTitle(b))}${late?`<span class="roll" style="color:var(--urgent)">· ${b.late_count} late</span>`:''}</div>${f.urgent?'<span class="tag urg">Urgent</span>':f.priority?'<span class="tag pri">Priority</span>':''}<span class="tag src">Budget</span><button class="more">⋯</button></div>`);
+  row.querySelector('.box').onclick=()=>budgetDone(!done);
+  row.querySelector('.more').onclick=budgetMenu;
+  return row;
+}
+function budgetTitle(b){ return `Pay bills — ${b.count} bill${b.count==1?'':'s'}, ${money(b.amount)}`; }
+async function budgetDone(v){ const f={...(S.settings.budget_flags||{}),done_date:v?S.date:null}; await saveSettings({budget_flags:f}); render(); }
+function budgetMenu(){
+  const f=S.settings.budget_flags||{};
+  const b=S.budget&&S.budget[S.settings.budget_window||'payday'];
+  const sh=sheet(`<h3>${esc(b?budgetTitle(b):'Budget')}</h3><div style="color:var(--mute);font-size:13px">${b?`Through ${b.through}${Number(b.late_count)>0?` · ${b.late_count} late (${money(b.late_amount)})`:''}. `:''}Flag it to show in Top Priority.</div>
+    <div class="row" style="border:0;padding:10px 0 0"><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Open the Budget app ↗</a></div></div>
+    <div class="opt"><span class="t">Priority</span><button class="sw ${f.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${f.urgent?'on':''}" data-k="urgent"></button></div>
+    <div class="actions"><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="bf-save">Save</button></div>`);
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  sh.querySelector('#bf-save').onclick=async()=>{ const flags={...(S.settings.budget_flags||{}),priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')}; closeSheet(); await saveSettings({budget_flags:flags}); render(); };
+}
+function budgetTopRow(){
+  const w=S.settings.budget_window||'payday'; const f=S.settings.budget_flags||{}; if(w==='off'||!S.budget||!(f.priority||f.urgent)||f.done_date===S.date) return null;
+  const b=S.budget[w]; if(!b) return null;
+  return {id:'budget',kind:'budget',title:budgetTitle(b)+(Number(b.late_count)>0?` (${b.late_count} late)`:''),urgent:!!f.urgent,priority:!!f.priority,due_date:b.through};
+}
+
+/* ---- Shopping ---- */
+function secShopping(){
+  const lists=S.lists.filter(l=>l.kind==='shopping'&&!l.project_id);
+  if(!lists.find(l=>l.id===S.shopTab)) S.shopTab=lists[0]?.id||null;
+  const sec=h(`<section data-key="shopping" class="${S.reorder.shopping?'rmode':''}">${secHead('shopping',`<button class="act pen ${S.reorder.shopping?'on':''}" data-pen="shopping" title="Reorder">✎</button><button class="act" data-new>+ New list</button>`)}<div class="tabs"></div><div class="shop"></div></section>`);
+  sec.querySelector('[data-pen]').onclick=()=>{ S.reorder.shopping=!S.reorder.shopping; render(); };
+  const tabs=sec.querySelector('.tabs');
+  for(const l of lists){ const b=h(`<button class="${l.id===S.shopTab?'on':''}">${esc(l.name)}${l.owner_id!==S.user.id?' ↗':''}</button>`); b.onclick=()=>{ S.shopTab=l.id; render(); }; tabs.appendChild(b); }
+  if(lists.length){ const b=h(`<button title="List options">⋯</button>`); b.onclick=()=>listMenu(lists.find(l=>l.id===S.shopTab)); tabs.appendChild(b); }
+  const body=sec.querySelector('.shop');
+  const cur=lists.find(l=>l.id===S.shopTab);
+  if(cur){
+    const mine=S.items.filter(i=>i.list_id===cur.id); const open=mine.filter(i=>!i.done), done=mine.filter(i=>i.done);
+    open.sort(byOrder);
+    for(const r of kwShoppingRows(cur.id)) body.appendChild(r);
+    for(const it of open) body.appendChild(itemRow(it));
+    for(const it of done.slice(0,10)) body.appendChild(itemRow(it));
+    if(isMobile()){
+      if(!mine.length) body.appendChild(h('<div class="empty">Empty list.</div>'));
+      const add=h(`<div class="addrow"><input placeholder="Add to ${esc(cur.name)}…"><button>Add</button></div>`);
+      const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(cur.id,v); };
+      add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); };
+      sec.appendChild(add);
+    } else {
+      const rows=[...body.children];
+      const CAP=9; // desktop: 3 columns × 3 lines, the rest behind More
+      if(rows.length>CAP){ rows.slice(CAP-1).forEach(r=>r.remove()); body.appendChild(moreRow(rows.length-(CAP-1),cur.name,()=>{ const all=[...open,...done]; return all.map(it=>itemRow(it)); })); }
+      else { const shown=body.children.length; for(let i=shown;i<CAP;i++) body.appendChild(blankRow(cur.id, i===shown?`Add to ${cur.name}…`:'')); }
+    }
+  } else body.appendChild(h('<div class="empty">No lists yet.</div>'));
+  sec.querySelector('[data-new]').onclick=()=>newList('shopping',null);
+  return sec;
+}
+async function newList(kind,project_id){
+  const name=prompt(kind==='shopping'?'List name (e.g. Gro, Christmas)':'List name'); if(!name||!name.trim()) return;
+  if(DEMO){ S.lists.push({id:'l'+Math.random(),kind,project_id,name:name.trim(),owner_id:S.user.id}); render(); return; }
+  const {data,error}=await sb.from('todo_lists').insert({kind,project_id,name:name.trim()}).select().single(); if(error){ fail(error); return; }
+  S.lists.push(data); if(kind==='shopping'&&!project_id) S.shopTab=data.id; render();
+}
+function listMenu(l){
+  if(!l) return;
+  const sh=sheet(`<h3>${esc(l.name)}</h3><label>Rename</label><input type="text" id="ln" value="${esc(l.name)}">
+    <div class="actions">${l.owner_id===S.user.id?'<button class="btn danger" id="ldel">Delete list</button>':''}<span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="lsave">Save</button></div>`);
+  sh.querySelector('#lsave').onclick=async()=>{ const name=sh.querySelector('#ln').value.trim(); closeSheet(); if(!name) return; l.name=name; render(); if(DEMO) return; const {error}=await sb.from('todo_lists').update({name}).eq('id',l.id); if(error) fail(error); };
+  const d=sh.querySelector('#ldel'); if(d) d.onclick=async()=>{ if(!confirm('Delete "'+l.name+'" and everything on it?')) return; closeSheet(); S.lists=S.lists.filter(x=>x.id!==l.id); S.shopTab=null; render(); if(DEMO) return; const {error}=await sb.from('todo_lists').delete().eq('id',l.id); if(error) fail(error); await refreshItems(); };
+}
+
+/* ---- Meals ---- */
+function groList(){ return S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id&&/^gro/i.test(l.name))||S.lists.find(l=>l.kind==='shopping'&&!l.project_id&&l.owner_id===S.user.id); }
+function secMeals(){
+  const sec=h(`<section data-key="meals">${secHead('meals',`<button class="act" data-addmeal>+ Add</button><span class="toggle"><button data-mv="day" class="${S.mealView==='day'?'on':''}">Today</button><button data-mv="week" class="${S.mealView==='week'?'on':''}">Week</button></span>`)}<div class="mealbox"></div></section>`);
+  sec.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{ S.mealView=b.dataset.mv; saveSettings({meal_view:S.mealView}); render(); });
+  sec.querySelector('[data-addmeal]').onclick=()=>mealSheet();
+  const box=sec.querySelector('.mealbox');
+  if(!isMobile()) box.appendChild(waterRow());
+  const days=S.mealView==='week'?weekOf(S.date):[S.date];
+  for(const d of days){
+    if(days.length>1){ const x=fromIso(d); box.appendChild(h(`<div class="weekday">${DOW[x.getDay()]} ${x.getMonth()+1}/${x.getDate()}</div>`)); }
+    for(const slot of ['breakfast','lunch','dinner']){
+      const m=S.meals.find(x=>x.date===d&&x.slot===slot);
+      const mirror=!m?.title?kwMeal(d,slot):null;
+      const row=h(`<div class="meal"><div class="slot">${slot}</div><input placeholder="—" value="${esc(m?.title||mirror||'')}" ${mirror?'class="kwm" title="From your calendar"':''}><div class="ops"></div></div>`);
+      const inp=row.querySelector('input');
+      inp.onchange=()=>saveMeal(d,slot,inp.value.trim());
+      inp.onkeydown=e=>{ if(e.key==='Enter') inp.blur(); };
+      const ops=row.querySelector('.ops');
+      if(mirror){ const ub=h(`<button>Recipe</button>`); ub.onclick=async()=>{ await saveMeal(d,slot,mirror); const mm=S.meals.find(x=>x.date===d&&x.slot===slot); if(mm) showRecipe(mm); }; ops.appendChild(ub); }
+      else if(m?.title){
+        const rb=h(`<button>${m.recipe?'Recipe ✓':'Recipe'}</button>`); rb.onclick=()=>showRecipe(m); ops.appendChild(rb);
+        const ab=h(`<button>Add to list${m.recipe?` (${(m.recipe.ingredients||[]).length})`:''}</button>`); ab.onclick=()=>addToGro(m); ops.appendChild(ab);
+        const eb=h(`<button class="m">Change</button>`); eb.onclick=()=>{ inp.focus(); inp.select(); }; ops.appendChild(eb);
+      }
+      box.appendChild(row);
+    }
+  }
+  return sec;
+}
+async function saveMeal(date,slot,title){
+  const ex=S.meals.find(x=>x.date===date&&x.slot===slot);
+  if(!title){ if(ex){ S.meals=S.meals.filter(x=>x!==ex); render(); if(!DEMO){ const {error}=await sb.from('todo_meals').delete().eq('id',ex.id); if(error) fail(error);} } return; }
+  if(ex){ const changed=ex.title!==title; ex.title=title; if(changed) ex.recipe=null; render(); if(DEMO) return; const {error}=await sb.from('todo_meals').update({title,recipe:changed?null:ex.recipe}).eq('id',ex.id); if(error) fail(error); return; }
+  if(DEMO){ S.meals.push({id:'m'+Math.random(),date,slot,title}); render(); return; }
+  const {data,error}=await sb.from('todo_meals').insert({date,slot,title}).select().single(); if(error){ fail(error); return; } S.meals.push(data); render();
+}
+async function showRecipe(m){
+  if(!m.recipe){
+    if(DEMO){ m.recipe=demoRecipe(m.title); }
+    else { const sh=sheet(`<h3>${esc(m.title)}</h3><div class="empty">Looking up a recipe…</div>`); try{ const d=await fn('todo-recipe',{title:m.title}); m.recipe=d.recipe; const {error}=await sb.from('todo_meals').update({recipe:m.recipe}).eq('id',m.id); if(error) fail(error); }catch(e){ closeSheet(); fail(e); return; } }
+  }
+  const r=m.recipe;
+  const sh=sheet(`<h3>${esc(r.title||m.title)}</h3><div style="color:var(--mute);font-size:13px">${r.servings?`Serves ${r.servings}`:''}${r.time_minutes?` · ${r.time_minutes} min`:''}</div>
+    <label>Ingredients</label>${(r.ingredients||[]).map(i=>`<div class="ing"><span class="t" style="flex:1">${esc(i.item)}</span><span style="color:var(--mute)">${esc(i.amount||'')}</span></div>`).join('')}
+    <label>Steps</label><ol class="steps">${(r.steps||[]).map(s=>`<li>${esc(s)}</li>`).join('')}</ol>
+    <div class="actions"><button class="btn sec" id="rc-redo">Look up again</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="rc-gro">Add to list</button></div>`);
+  sh.querySelector('#rc-gro').onclick=()=>{ closeSheet(); addToGro(m); };
+  sh.querySelector('#rc-redo').onclick=async()=>{ closeSheet(); m.recipe=null; render(); showRecipe(m); };
+}
+
+function mealSheet(){
+  const SLOTS=['breakfast','lunch','dinner'];
+  const days=S.mealView==='week'?weekOf(S.date):[S.date];
+  const firstEmpty=SLOTS.find(sl=>!S.meals.find(x=>x.date===S.date&&x.slot===sl))||'dinner';
+  const sh=sheet(`<h3>Add a meal</h3>
+    <div style="display:grid;grid-template-columns:${days.length>1?'1fr 1fr':'1fr'};gap:10px">${days.length>1?`<div><label>Day</label><select id="ms-day">${days.map(d=>`<option value="${d}" ${d===S.date?'selected':''}>${longDate(d).replace(/, \d{4}$/,'')}</option>`).join('')}</select></div>`:''}
+    <div><label>Which meal</label><select id="ms-slot">${SLOTS.map(sl=>`<option value="${sl}" ${sl===firstEmpty?'selected':''}>${sl[0].toUpperCase()+sl.slice(1)}</option>`).join('')}</select></div></div>
+    <label>What's on the menu?</label><input type="text" id="ms-title" placeholder="e.g. Chicken fajitas">
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn sec" id="ms-recipe">Save + look up recipe</button><button class="btn" id="ms-save">Save</button></div>`);
+  const inp=sh.querySelector('#ms-title'); setTimeout(()=>inp.focus(),50);
+  const go=async(lookup)=>{ const t=inp.value.trim(); if(!t){ inp.focus(); return; } const date=sh.querySelector('#ms-day')?.value||S.date, slot=sh.querySelector('#ms-slot').value; closeSheet(); await saveMeal(date,slot,t); if(lookup){ const m=S.meals.find(x=>x.date===date&&x.slot===slot); if(m) showRecipe(m); } };
+  sh.querySelector('#ms-save').onclick=()=>go(false); sh.querySelector('#ms-recipe').onclick=()=>go(true); inp.onkeydown=e=>{ if(e.key==='Enter') go(false); };
+}
+async function pickShoppingList(){ // returns a list (may create one)
+  const lists=S.lists.filter(l=>l.kind==='shopping'&&!l.project_id);
+  return new Promise(res=>{
+    const sh=sheet(`<h3>Which list?</h3><select id="pl">${lists.map(l=>`<option value="${esc(l.id)}" ${l.id===(groList()?.id)?'selected':''}>${esc(l.name)}</option>`).join('')}<option value="__new">+ New list…</option></select>
+      <div id="pl-newrow" style="display:${lists.length?'none':''};margin-top:8px"><label>List name</label><input type="text" id="pl-new" placeholder="Gro"></div>
+      <div class="actions"><button class="btn sec" data-close id="pl-cancel">Cancel</button><button class="btn" id="pl-ok">Next</button></div>`);
+    const sel=sh.querySelector('#pl'); if(!lists.length) sel.value='__new';
+    sel.onchange=()=>{ sh.querySelector('#pl-newrow').style.display=sel.value==='__new'?'':'none'; };
+    sh.querySelector('#pl-cancel').onclick=()=>res(null);
+    sh.querySelector('#pl-ok').onclick=async()=>{
+      if(sel.value!=='__new'){ closeSheet(); res(lists.find(l=>l.id===sel.value)); return; }
+      const name=(sh.querySelector('#pl-new').value.trim()||'Gro'); closeSheet();
+      if(DEMO){ const l={id:'l'+Math.random(),kind:'shopping',project_id:null,name,owner_id:S.user.id}; S.lists.push(l); res(l); return; }
+      const {data,error}=await sb.from('todo_lists').insert({kind:'shopping',project_id:null,name}).select().single(); if(error){ fail(error); res(null); return; }
+      S.lists.push(data); res(data);
+    };
+  });
+}
+
+async function addToGro(m){
+  const gro=await pickShoppingList(); if(!gro) return;
+  if(!m.recipe){ await showRecipe(m); closeSheet(); if(!m.recipe) return; }
+  const ings=m.recipe.ingredients||[];
+  const sh=sheet(`<h3>Add to ${esc(gro.name)}</h3><div style="color:var(--mute);font-size:13px">Untick what you already have.</div>
+    ${ings.map((i,n)=>`<label class="ing" style="margin:0;color:inherit;font-size:15px"><input type="checkbox" checked data-n="${n}"><span style="flex:1">${esc(i.item)}</span><span style="color:var(--mute);font-size:13px">${esc(i.amount||'')}</span></label>`).join('')}
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="gro-add">Add selected</button></div>`);
+  sh.querySelector('#gro-add').onclick=async()=>{
+    const picks=[...sh.querySelectorAll('input[type=checkbox]:checked')].map(c=>ings[Number(c.dataset.n)]); closeSheet();
+    if(!picks.length) return;
+    if(DEMO){ for(const p of picks) S.items.push({id:'d'+Math.random(),list_id:gro.id,title:p.item,done:false,source:m.title,created_at:S.date+'T12:00:00'}); render(); toast(picks.length+' added'); return; }
+    const {error}=await sb.from('todo_items').insert(picks.map(p=>({list_id:gro.id,title:p.amount?`${p.item} (${p.amount})`:p.item,source:m.title}))); if(error){ fail(error); return; }
+    toast(picks.length+' added to '+gro.name); await refreshItems();
+  };
+}
+
+/* ---- Water ---- */
+function waterRow(){
+  const g=S.water?.glasses||0, goal=S.water?.goal||8;
+  const row=h(`<div class="water"><div class="k" style="width:96px;display:none">water</div></div>`);
+  if(!isMobile()){ row.querySelector('.k').style.display='block'; }
+  for(let i=1;i<=goal;i++){ const gl=h(`<button class="glass ${i<=g?'f':''}"></button>`); const dr=h(`<button class="drop ${i<=g?'f':''}"></button>`); const set=()=>saveWater(i===g?i-1:i); gl.onclick=set; dr.onclick=set; row.append(gl,dr); }
+  row.appendChild(h(`<span class="n">${g} of ${goal}</span>`));
+  return row;
+}
+function secWater(){ const sec=h(`<section data-key="water">${secHead('water',`<span class="sum">${S.water?.glasses||0} of ${S.water?.goal||8}</span>`)}</section>`); sec.appendChild(waterRow()); return sec; }
+async function saveWater(n){ S.water={...(S.water||{owner_id:S.user.id,date:S.date,goal:8}),glasses:n}; render(); if(DEMO) return; const {error}=await sb.from('todo_water').upsert({owner_id:S.user.id,date:S.date,glasses:n,goal:S.water.goal}); if(error) fail(error); }
+
+/* ---- Notes ---- */
+let noteTimer=null;
+function secNotes(){
+  const sec=h(`<section data-key="notes" class="notes">${secHead('notes')}<div class="kwnotes"></div><textarea placeholder="Notes for the day…">${esc(S.note?.body||'')}</textarea></section>`);
+  const kn=sec.querySelector('.kwnotes'); const kl=kwLines('notes'); if(kl.length) for(const r of kl){ r.querySelector('.box').remove(); kn.appendChild(r); } else kn.remove();
+  const ta=sec.querySelector('textarea');
+  ta.oninput=()=>{ clearTimeout(noteTimer); noteTimer=setTimeout(()=>saveNote(ta.value),700); };
+  return sec;
+}
+async function saveNote(body){ S.note={...(S.note||{owner_id:S.user.id,date:S.date}),body}; if(DEMO) return; const {error}=await sb.from('todo_notes').upsert({owner_id:S.user.id,date:S.date,body,updated_at:new Date().toISOString()},{onConflict:'owner_id,date'}); if(error) fail(error); }
+
+
+/* ---- Keywords: a calendar event whose title STARTS with a keyword is mirrored into another section ----
+   Rules live in settings.keywords: [{kw, target:'todo'|'priority'|'meal'|'shopping'|'notes', slot, list_id, keep}]
+   Mirror = the line follows the event (edit/move/delete it in Google and the line follows). Done / Remove are
+   remembered per event in todo_event_marks, so removing a line never touches the calendar. */
+function kwRules(){ return Array.isArray(S.settings.keywords)?S.settings.keywords:[]; }
+function kwMatch(ev){
+  const t=String(ev.title||'');
+  for(const r of kwRules()){
+    const kw=String(r.kw||'').trim(); if(!kw) continue;
+    if(t.slice(0,kw.length).toLowerCase()!==kw.toLowerCase()) continue;
+    const rest=t.slice(kw.length); if(rest&&!/^[\s:\-–—|·]/.test(rest)) continue;   // "Task - x" / "Task: x" / "Task x", not "Tasks"
+    return {rule:r, title:rest.replace(/^[\s:\-–—|·]+/,'').trim()||t};
+  }
+  return null;
+}
+function kwKey(ev,n){ return ev.calendar_id+'|'+ev.id+(n!=null?'#'+n:''); }
+function markFor(key){ return S.marks.find(m=>m.key===key)||{}; }
+async function setMark(key,patch){
+  const ex=S.marks.find(m=>m.key===key); if(ex) Object.assign(ex,patch); else S.marks.push({key,...patch});
+  render(); if(DEMO) return;
+  const rec={owner_id:S.user.id,key,...patch,updated_at:new Date().toISOString()}; if(patch.done!==undefined) rec.done_at=patch.done?new Date().toISOString():null;
+  const {error}=await sb.from('todo_event_marks').upsert(rec); if(error) fail(error);
+}
+function kwEvents(target){
+  return (S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)).map(ev=>{ const m=kwMatch(ev); return m&&m.rule.target===target?{ev,...m}:null; }).filter(Boolean);
+}
+function kwInSchedule(ev){ const m=kwMatch(ev); return !m||m.rule.keep!==false; }
+function kwRow(ev,title,n,opts={}){
+  const key=kwKey(ev,n), mk=markFor(key);
+  const row=h(`<div class="row kw ${mk.done?'done':''}"><div class="box"></div><div class="t">${esc(title)}</div><span class="tag src">${esc(opts.tag||'Calendar')}</span><button class="more">⋯</button></div>`);
+  row.querySelector('.box').onclick=()=>setMark(key,{done:!mk.done});
+  row.querySelector('.more').onclick=()=>{
+    const sh=sheet(`<h3>${esc(title)}</h3><div style="color:var(--mute);font-size:13px">From your calendar: ${esc(ev.title)} · ${esc(ev.calendar_name)}</div>
+      <div class="actions"><button class="btn sec" id="kw-rm">Remove this line</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="kw-ev">Open event</button></div>`);
+    sh.querySelector('#kw-rm').onclick=()=>{ closeSheet(); setMark(key,{hidden:true}); };
+    sh.querySelector('#kw-ev').onclick=()=>{ closeSheet(); eventMenu(ev); };
+  };
+  return row;
+}
+function kwLines(target){ // one row per matched event (not removed)
+  return kwEvents(target).filter(x=>!markFor(kwKey(x.ev)).hidden).map(x=>kwRow(x.ev,x.title));
+}
+function kwShoppingRows(list_id){ // description lines of matched events for this list
+  const out=[];
+  for(const x of kwEvents('shopping')){ if(x.rule.list_id!==list_id) continue;
+    const lines=String(x.ev.description||'').split('\n').map(l=>l.replace(/^[\s\-\*•·]+/,'').trim()).filter(Boolean);
+    lines.forEach((l,n)=>{ const key=kwKey(x.ev,n); if(!markFor(key).hidden) out.push(kwRow(x.ev,l,n,{tag:x.title})); });
+  }
+  return out;
+}
+function kwMeal(date,slot){ if(date!==S.date) return null; const x=kwEvents('meal').find(x=>(x.rule.slot||'dinner')===slot&&!markFor(kwKey(x.ev)).hidden); return x?x.title:null; }
+
+/* ---- Schedule ---- */
+function linkFor(ev){ return S.links.find(l=>l.google_event_id===ev.id&&l.calendar_id===ev.calendar_id); }
+function hiddenCals(){ return Array.isArray(S.settings.hidden_calendars)?S.settings.hidden_calendars:[]; }
+function secSchedule(){
+  const evs=(S.events[S.date]||[]).filter(e=>!hiddenCals().includes(e.calendar_id)&&kwInSchedule(e));
+  const sub=S.gconnected?`<button class="act" data-addev>+ Add</button>`:`<button class="act" data-gc>Connect Google Calendar</button>`;
+  const sec=h(`<section data-key="schedule" class="sched">${secHead('schedule',sub)}<div class="evlist"></div></section>`);
+  const list=sec.querySelector('.evlist');
+  if(!S.gconnected) list.appendChild(h('<div class="empty">Connect your Google Calendar to see the day here and add to it.</div>'));
+  else if(S.loadingEvents&&!S.events[S.date]) list.appendChild(h('<div class="empty">Loading…</div>'));
+  else if(!evs.length) list.appendChild(h('<div class="empty">Nothing scheduled.</div>'));
+  for(const ev of evs){
+    const lk=linkFor(ev);
+    const row=h(`<div class="ev"><div class="time">${ev.all_day?'all day':fmtTime(ev.start)}</div><div class="dot" style="background:${esc(ev.color||'#888')}"></div><div class="name">${esc(ev.title)}<small>${esc(ev.calendar_name)}${ev.location?' · '+esc(ev.location):''}</small></div>${lk?.urgent?'<span class="tag urg">Urgent</span>':lk?.priority?'<span class="tag pri">Priority</span>':''}</div>`);
+    row.onclick=()=>eventMenu(ev); list.appendChild(row);
+  }
+  // desktop hourly table
+  const tbl=h(`<table><tr><th>time</th><th>activity</th></tr></table>`);
+  const allday=evs.filter(e=>e.all_day); if(allday.length){ const tr=h(`<tr><td>all day</td><td></td></tr>`); for(const ev of allday) tr.lastElementChild.appendChild(evInline(ev)); tbl.appendChild(tr); }
+  const nowH=new Date().getHours(); const isToday=S.date===today();
+  const startH=6;
+  for(let hr=startH;hr<=21;hr++){
+    const tr=h(`<tr class="${isToday&&hr===nowH?'now':(isToday&&hr<nowH?'past':'')}"><td>${hr%12||12}:00 ${hr<12?'AM':'PM'}</td><td></td></tr>`);
+    for(const ev of evs.filter(e=>!e.all_day&&new Date(e.start).getHours()===hr)) tr.lastElementChild.appendChild(evInline(ev));
+    tbl.appendChild(tr);
+  }
+  if(S.gconnected) sec.appendChild(tbl);
+  const addbar=h(`<div class="addrow"><button>${S.gconnected?'+ Add to calendar':'Connect Google Calendar'}</button></div>`);
+  addbar.querySelector('button').onclick=S.gconnected?addEvent:googleConnect; sec.appendChild(addbar);
+  const a=sec.querySelector('[data-addev]'); if(a) a.onclick=addEvent;
+  const g=sec.querySelector('[data-gc]'); if(g) g.onclick=googleConnect;
+  return sec;
+}
+function evInline(ev){
+  const lk=linkFor(ev);
+  const el=h(`<div class="evi"><span class="dot" style="background:${esc(ev.color||'#888')}"></span><span>${ev.all_day?'':fmtTime(ev.start)+' '}${esc(ev.title)}</span><small>${esc(ev.calendar_name)}</small>${lk?.urgent?'<span class="tag urg">Urgent</span>':lk?.priority?'<span class="tag pri">Priority</span>':''}</div>`);
+  el.onclick=()=>eventMenu(ev); return el;
+}
+/* Checking off a flagged calendar event in Top Priority clears its flag (the event itself stays on the calendar). */
+async function calendarDone(r){
+  S.top=S.top.filter(x=>x!==r); S.links=S.links.filter(l=>l.id!==r.id&&l.google_event_id!==r.id); render(); if(DEMO) return;
+  const {error}=await sb.from('todo_calendar_links').delete().eq('id',r.id); if(error) fail(error);
+}
+function linkMenu(l){
+  const sh=sheet(`<h3>${esc(l.title)}</h3><div class="opt"><span class="t">Priority</span><button class="sw ${l.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${l.urgent?'on':''}" data-k="urgent"></button></div>
+    <div class="actions"><button class="btn sec" id="lk-rm" style="color:var(--urgent)">Remove from project</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="lk-save">Save</button></div>`);
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  sh.querySelector('#lk-save').onclick=async()=>{ const patch={priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on')}; closeSheet(); Object.assign(l,patch); render(); if(DEMO) return; const {error}=await sb.from('todo_calendar_links').update(patch).eq('id',l.id); if(error) fail(error); else await refreshLinks(); };
+  sh.querySelector('#lk-rm').onclick=async()=>{ closeSheet(); S.links=S.links.filter(x=>x!==l); render(); if(DEMO) return; const {error}=await sb.from('todo_calendar_links').delete().eq('id',l.id); if(error) fail(error); else await refreshLinks(); };
+}
+async function refreshLinks(){ const l=await sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id); if(!l.error) S.links=l.data; const t=await sb.from('todo_v_top_priority').select('*'); if(!t.error) S.top=t.data; render(); }
+async function addEventToProject(p){
+  if(!S.gconnected){ toast('Connect Google Calendar in Settings first'); return; }
+  const sh=sheet(`<h3>Add a calendar event to ${esc(p.name)}</h3><label style="display:flex;align-items:center;gap:10px">Look ahead <span class="toggle" id="ap-range">${[[7,'7 days'],[30,'30 days'],[90,'90 days']].map(([n,l],i)=>`<button data-n="${n}" class="${i===1?'on':''}">${l}</button>`).join('')}</span></label>
+    <select id="ap-ev"><option>Loading…</option></select>
+    <div class="opt"><span class="t">Priority</span><button class="sw" data-k="priority"></button></div>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="ap-ok">Add</button></div>`);
+  let evs=[]; const sel=sh.querySelector('#ap-ev');
+  const load=async n=>{ sel.innerHTML='<option>Loading…</option>';
+    try{ const d=DEMO?{events:demoRangeEvents(n)}:await fn('todo-google',{action:'events',time_min:fromIso(S.date).toISOString(),time_max:fromIso(addDays(S.date,n+1)).toISOString(),time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+      evs=(d.events||[]).filter(e=>!hiddenCals().includes(e.calendar_id)).sort((a,b)=>String(a.start).localeCompare(String(b.start))); }catch(e){ fail(e); evs=[]; }
+    let last=''; sel.innerHTML=`<option value="">${evs.length?'Pick an event…':'Nothing on the calendar'}</option>`+evs.map((e,i)=>{ const d=String(e.start).slice(0,10); const hd=d!==last?`<option disabled>— ${longDate(d).replace(/, \d{4}$/,'')} —</option>`:''; last=d; return hd+`<option value="${i}">${e.all_day?'all day':fmtTime(e.start)} · ${esc(e.title)}</option>`; }).join(''); };
+  sh.querySelectorAll('#ap-range button').forEach(b=>b.onclick=()=>{ sh.querySelectorAll('#ap-range button').forEach(x=>x.classList.toggle('on',x===b)); load(Number(b.dataset.n)); });
+  sh.querySelector('.sw').onclick=e=>e.currentTarget.classList.toggle('on');
+  load(30);
+  sh.querySelector('#ap-ok').onclick=async()=>{ const ev=evs[Number(sel.value)]; if(!ev) return; const priority=sh.querySelector('.sw').classList.contains('on'); closeSheet();
+    const rec={owner_id:S.user.id,calendar_id:ev.calendar_id,google_event_id:ev.id,title:ev.title,start_at:ev.all_day?fromIso(ev.start).toISOString():ev.start,priority,urgent:false,project_id:p.id};
+    if(DEMO){ S.links.push({id:'lk'+Math.random(),...rec}); render(); return; }
+    const {error}=await sb.from('todo_calendar_links').upsert(rec,{onConflict:'owner_id,calendar_id,google_event_id'}); if(error){ fail(error); return; } await refreshLinks(); };
+}
+async function eventMenu(ev){
+  const lk=linkFor(ev)||{priority:false,urgent:false,project_id:null};
+  const sh=sheet(`<h3>${esc(ev.title)}</h3><div style="color:var(--mute);font-size:13px">${ev.all_day?'All day':fmtTime(ev.start)+' – '+fmtTime(ev.end)} · ${esc(ev.calendar_name)}</div>
+    <div class="opt"><span class="t">Priority</span><button class="sw ${lk.priority?'on':''}" data-k="priority"></button></div>
+    <div class="opt"><span class="t">Urgent</span><button class="sw ${lk.urgent?'on':''}" data-k="urgent"></button></div>
+    <label>Project</label><select id="ev-proj"><option value="">— none —</option>${S.projects.map(p=>`<option value="${p.id}" ${lk.project_id===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select>
+    <div class="actions"><button class="btn danger" id="ev-del">Delete event</button><span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="ev-save">Save</button></div>`);
+  sh.querySelectorAll('.sw').forEach(b=>b.onclick=()=>b.classList.toggle('on'));
+  sh.querySelector('#ev-save').onclick=async()=>{
+    const rec={owner_id:S.user.id,calendar_id:ev.calendar_id,google_event_id:ev.id,title:ev.title,start_at:ev.all_day?fromIso(ev.start).toISOString():ev.start,priority:sh.querySelector('[data-k=priority]').classList.contains('on'),urgent:sh.querySelector('[data-k=urgent]').classList.contains('on'),project_id:sh.querySelector('#ev-proj').value||null};
+    closeSheet();
+    if(DEMO){ const i=S.links.findIndex(l=>l.google_event_id===ev.id); if(i>=0) S.links[i]=rec; else S.links.push(rec); render(); return; }
+    const {error}=await sb.from('todo_calendar_links').upsert(rec,{onConflict:'owner_id,calendar_id,google_event_id'}); if(error){ fail(error); return; }
+    const l=await sb.from('todo_calendar_links').select('*').eq('owner_id',S.user.id); if(!l.error) S.links=l.data;
+    const t=await sb.from('todo_v_top_priority').select('*'); if(!t.error) S.top=t.data; render();
+  };
+  sh.querySelector('#ev-del').onclick=async()=>{ if(!confirm('Delete "'+ev.title+'" from Google Calendar?')) return; closeSheet();
+    try{ await fn('todo-google',{action:'delete_event',calendar_id:ev.calendar_id,event_id:ev.id}); await sb.from('todo_calendar_links').delete().eq('google_event_id',ev.id); await loadEvents(S.date,true); }catch(e){ fail(e); } };
+}
+async function addEvent(){
+  await loadCalendars();
+  const cals=(S.calendars||[]).filter(c=>c.writable);
+  const def=S.settings.default_calendar_id||cals.find(c=>c.primary)?.id||cals[0]?.id;
+  const sh=sheet(`<h3>Add to calendar</h3><label>What</label><input type="text" id="ev-t" placeholder="Dentist">
+    <label>Date</label><input type="date" id="ev-d" value="${S.date}">
+    <div class="opt"><span class="t">All day</span><button class="sw" id="ev-ad"></button></div>
+    <div id="ev-times"><label>Start</label><input type="time" id="ev-s" value="09:00"><label>End</label><input type="time" id="ev-e" value="10:00"></div>
+    <label>Calendar</label><select id="ev-c">${cals.map(c=>`<option value="${esc(c.id)}" ${c.id===def?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="ev-ok">Add</button></div>`);
+  const ad=sh.querySelector('#ev-ad'); ad.onclick=()=>{ ad.classList.toggle('on'); sh.querySelector('#ev-times').style.display=ad.classList.contains('on')?'none':''; };
+  sh.querySelector('#ev-ok').onclick=async()=>{
+    const title=sh.querySelector('#ev-t').value.trim(), d=sh.querySelector('#ev-d').value, cal=sh.querySelector('#ev-c').value; if(!title||!d||!cal) return;
+    const all_day=ad.classList.contains('on'); let start,end;
+    if(all_day){ start=d; end=addDays(d,1); } else { start=d+'T'+sh.querySelector('#ev-s').value+':00'; end=d+'T'+sh.querySelector('#ev-e').value+':00'; if(end<=start){ toast('End must be after start'); return; } }
+    closeSheet();
+    if(DEMO){ (S.events[d]=S.events[d]||[]).push({id:'e'+Math.random(),calendar_id:cal,calendar_name:cals.find(c=>c.id===cal)?.name,color:'#3A5BA0',title,start:all_day?d:start,end:all_day?end:end,all_day}); render(); return; }
+    try{ await fn('todo-google',{action:'create_event',calendar_id:cal,title,start,end,all_day,time_zone:Intl.DateTimeFormat().resolvedOptions().timeZone}); toast('Added to calendar'); delete S.events[d]; if(d===S.date) await loadEvents(d,true); else render(); }catch(e){ fail(e); }
+  };
+}
+
+/* ---------------- projects ---------------- */
+function renderProjects(main){
+  main.innerHTML='';
+  const sec=h(`<section>${secHead('todo').replace('To Do List','Projects')}<div class="body"></div></section>`);
+  sec.querySelector('.grip').remove(); sec.querySelector('.chev').remove(); sec.querySelector('.x').remove();
+  sec.querySelector('h2').insertAdjacentHTML('beforeend',`<button class="act" data-new>+ New project</button>`);
+  const b=sec.querySelector('.body');
+  const all=[...S.projects]; const shared=all.filter(p=>p.owner_id!==S.user.id);
+  if(!all.length) b.appendChild(h('<div class="empty">No projects yet. A project holds its own To Do list, shopping lists and notes — Christmas party, birthday trip, that kind of thing.</div>'));
+  const card=(p,ingrp)=>{ const n=openCount(p.id);
+    const card=h(`<div class="pcard ${ingrp?'ingrp':''}"><div class="t"><a href="#" class="proj-link">${esc(p.name)}</a><small>${p.event_date?longDate(p.event_date):'No date'}${shared.includes(p)?' · shared with you':''}</small></div><span class="count">${n}</span></div>`);
+    card.querySelector('a').onclick=e=>{ e.preventDefault(); openProject(p.id); }; return card; };
+  for(const p of all.filter(p=>!p.group_name)) b.appendChild(card(p,false));
+  for(const [g,ps] of projectGroups()){
+    b.appendChild(groupRow(g,ps,()=>render()));
+    if(grpOpen(g)) for(const p of ps) b.appendChild(card(p,true));
+  }
+  sec.querySelector('[data-new]').onclick=newProject;
+  main.appendChild(sec);
+}
+async function newProject(){
+  const sh=sheet(`<h3>New project</h3><label>Name</label><input type="text" id="pn" placeholder="Christmas Party"><label>Date (optional)</label><input type="date" id="pd"><label>Group (optional)</label>${groupInput('pg','')}
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="pok">Create</button></div>`);
+  sh.querySelector('#pok').onclick=async()=>{
+    const name=sh.querySelector('#pn').value.trim(), event_date=sh.querySelector('#pd').value||null, group_name=sh.querySelector('#pg').value.trim()||null; if(!name) return; closeSheet();
+    if(DEMO){ const p={id:'p'+Math.random(),name,event_date,group_name,owner_id:S.user.id}; S.projects.push(p); S.lists.push({id:'l'+Math.random(),kind:'todo',project_id:p.id,name:'To Do',owner_id:S.user.id}); openProject(p.id); return; }
+    const {data,error}=await sb.from('todo_projects').insert({name,event_date,group_name}).select().single(); if(error){ fail(error); return; }
+    const l=await sb.from('todo_lists').insert({kind:'todo',project_id:data.id,name:'To Do'}).select().single(); if(l.error){ fail(l.error); return; }
+    S.projects.push(data); S.lists.push(l.data); openProject(data.id);
+  };
+}
+function openProject(id){ S.project=id; S.view='project'; render(); }
+/* ---- Project groups: todo_projects.group_name; open/closed per device ---- */
+function openCount(project_id){ const c=S.pcounts.find(x=>x.project_id===project_id); return c?Number(c.open_count):0; }
+function projectGroups(){ const m=new Map(); for(const p of S.projects){ if(!p.group_name) continue; const k=p.group_name.trim(); if(!m.has(k)) m.set(k,[]); m.get(k).push(p); } return [...m.entries()].sort((a,b)=>a[0].localeCompare(b[0])); }
+function groupNames(){ return projectGroups().map(([g])=>g); }
+function grpOpen(g){ try{ return localStorage.getItem('todo.grp.'+g)==='1'; }catch(e){ return false; } }
+function setGrpOpen(g,v){ try{ localStorage.setItem('todo.grp.'+g,v?'1':'0'); }catch(e){} }
+function groupRow(g,ps,after){ const n=ps.reduce((a,p)=>a+openCount(p.id),0); const open=grpOpen(g);
+  const r=h(`<div class="grp ${open?'':'closed'}"><span class="chev"></span><div class="t">${esc(g)}<span class="roll">· ${ps.length} project${ps.length==1?'':'s'}</span></div><span class="count">${n}</span></div>`);
+  r.onclick=()=>{ setGrpOpen(g,!grpOpen(g)); after(); }; return r; }
+function groupInput(id,cur){ return `<input type="text" id="${id}" list="${id}-l" value="${esc(cur||'')}" placeholder="None"><datalist id="${id}-l">${groupNames().map(g=>`<option value="${esc(g)}">`).join('')}</datalist>`; }
+/* ---- Project lists: a project holds any number of To Do lists; open/closed per device ---- */
+function projectLists(project_id){ return S.lists.filter(l=>l.kind==='todo'&&l.project_id===project_id); }
+function plOpen(id){ try{ return localStorage.getItem('todo.pl.'+id)!=='0'; }catch(e){ return true; } }
+function setPlOpen(id,v){ try{ localStorage.setItem('todo.pl.'+id,v?'1':'0'); }catch(e){} }
+function doneOpen(id){ try{ return localStorage.getItem('todo.done.'+id)==='1'; }catch(e){ return false; } }
+function setDoneOpen(id,v){ try{ localStorage.setItem('todo.done.'+id,v?'1':'0'); }catch(e){} }
+function listSelect(id,project_id,cur){ const ls=projectLists(project_id); return `<select id="${id}">${ls.map(l=>`<option value="${l.id}" ${cur===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}</select>`; }
+function renderProject(main){
+  const p=S.projects.find(x=>x.id===S.project); if(!p){ S.view='projects'; render(); return; }
+  main.innerHTML='';
+  const mine=p.owner_id===S.user.id;
+  const head=h(`<section><h2><span class="lbl">${esc(p.name)}</span><button class="act" data-back>‹ Projects</button></h2>
+    <div class="row"><div class="t">${p.event_date?longDate(p.event_date):'No date set'}</div><button class="more">⋯</button></div></section>`);
+  head.querySelector('[data-back]').onclick=()=>{ S.view='projects'; render(); };
+  head.querySelector('.more').onclick=()=>projectMenu(p);
+  main.appendChild(head);
+  // To Do
+  const pls=projectLists(p.id); const tl=pls[0];
+  const ts=h(`<section><h2><span class="lbl">To Do</span><button class="act" data-newlist>+ New list</button></h2><div class="body"></div></section>`);
+  const tb=ts.querySelector('.body');
+  ts.querySelector('[data-newlist]').onclick=()=>newList('todo',p.id);
+  const byPri=(a,b)=>(b.urgent-a.urgent)||(b.priority-a.priority)||String(a.due_date||'9').localeCompare(String(b.due_date||'9'))||byOrder(a,b);
+  const dueTag=(r,it)=>{ if(it.due_date) r.querySelector('.t').insertAdjacentHTML('beforeend',`<span class="roll">· due ${it.due_date.slice(5).replace('-','/')}</span>`); return r; };
+  for(const l of pls){
+    const its=S.items.filter(i=>i.list_id===l.id); const open=its.filter(i=>!i.done).sort(byPri), done=its.filter(i=>i.done);
+    const one=pls.length===1, isOpen=one||plOpen(l.id);
+    if(!one){ const hd=h(`<div class="grp plist ${isOpen?'':'closed'}"><span class="chev"></span><div class="t">${esc(l.name)}</div><span class="count">${open.length}</span><button class="more">⋯</button></div>`);
+      hd.onclick=()=>{ setPlOpen(l.id,!isOpen); render(); }; hd.querySelector('.more').onclick=e=>{ e.stopPropagation(); listMenu(l); }; tb.appendChild(hd); }
+    if(!isOpen) continue;
+    for(const it of open){ const r=dueTag(itemRow(it),it); if(!one) r.classList.add('inlist'); tb.appendChild(r); }
+    if(done.length){ const dOpen=doneOpen(l.id);
+      const dr=h(`<div class="grp donerow ${one?'':'inlist'} ${dOpen?'':'closed'}"><span class="chev"></span><div class="t">Done</div><span class="count">${done.length}</span></div>`);
+      dr.onclick=()=>{ setDoneOpen(l.id,!dOpen); render(); }; tb.appendChild(dr);
+      if(dOpen) for(const it of done){ const r=itemRow(it); if(!one) r.classList.add('inlist'); tb.appendChild(r); } }
+    if(!its.length) tb.appendChild(h('<div class="empty">Nothing yet.</div>'));
+    const add=h(`<div class="addrow ${one?'':'inlist'}"><input placeholder="Add to ${esc(l.name)}…"><button>Add</button></div>`);
+    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(l.id,v); };
+    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); }; tb.appendChild(add);
+  }
+  if(tl){ ts.querySelector('h2').appendChild(h(`<button class="act" data-add>+ Add</button>`)); ts.querySelector('[data-add]').onclick=()=>addTaskSheet(tl); }
+  main.appendChild(ts);
+  // Calendar events tagged to this project (todo_calendar_links.project_id)
+  const cl=S.links.filter(l=>l.project_id===p.id).sort((a,b)=>String(a.start_at||'').localeCompare(String(b.start_at||'')));
+  const cs=h(`<section><h2><span class="lbl">Calendar</span><button class="act" data-addev>+ Add</button></h2><div class="body"></div></section>`);
+  const cb=cs.querySelector('.body');
+  if(!cl.length) cb.appendChild(h('<div class="empty">No events yet.</div>'));
+  for(const l of cl){ const when=l.start_at?longDate(String(l.start_at).slice(0,10)).replace(/, \d{4}$/,'')+(String(l.start_at).includes('T')&&!/T00:00/.test(l.start_at)?' · '+fmtTime(l.start_at):''):'';
+    const r=h(`<div class="row"><div style="width:20px;flex:none"></div><div class="t">${esc(String(l.title).replace(/^[^\s\-:–—]{1,24}\s*[\-:–—]\s+/,'').trim()||l.title)}<span class="roll">· ${esc(when)}</span></div>${l.urgent?'<span class="tag urg">Urgent</span>':l.priority?'<span class="tag pri">Priority</span>':''}<span class="tag src">Calendar</span><button class="more">⋯</button></div>`);
+    r.querySelector('.more').onclick=()=>linkMenu(l); cb.appendChild(r); }
+  cs.querySelector('[data-addev]').onclick=()=>addEventToProject(p);
+  main.appendChild(cs);
+  // Budget for this project (same name in the Budget app)
+  const bs=h(`<section><h2><span class="lbl">Budget</span></h2><div class="row" style="border:0"><div class="t"><a href="https://budget.turnerjonesmgmt.com" target="_blank" rel="noopener" class="proj-link">Open "${esc(p.name)}" in Budget ↗</a></div></div></section>`);
+  main.appendChild(bs);
+  // Shopping lists
+  const sls=S.lists.filter(l=>l.kind==='shopping'&&l.project_id===p.id);
+  const ss=h(`<section><h2><span class="lbl">Shopping Lists</span><button class="act" data-new>+ New list</button></h2><div class="body"></div></section>`);
+  ss.querySelector('[data-new]').onclick=()=>newList('shopping',p.id);
+  const sbody=ss.querySelector('.body');
+  if(!sls.length) sbody.appendChild(h('<div class="empty">No lists.</div>'));
+  for(const l of sls){
+    const hd=h(`<div class="weekday" style="display:flex;align-items:center"><span style="flex:1">${esc(l.name)}</span><button class="more">⋯</button></div>`); hd.querySelector('.more').onclick=()=>listMenu(l); sbody.appendChild(hd);
+    const its=S.items.filter(i=>i.list_id===l.id); for(const it of its.filter(i=>!i.done)) sbody.appendChild(itemRow(it)); for(const it of its.filter(i=>i.done)) sbody.appendChild(itemRow(it));
+    const add=h(`<div class="addrow"><input placeholder="Add to ${esc(l.name)}…"><button>Add</button></div>`);
+    const doAdd=async()=>{ const v=add.querySelector('input').value.trim(); if(!v) return; add.querySelector('input').value=''; await addItem(l.id,v); };
+    add.querySelector('button').onclick=doAdd; add.querySelector('input').onkeydown=e=>{ if(e.key==='Enter') doAdd(); }; sbody.appendChild(add);
+  }
+  main.appendChild(ss);
+  // Notes
+  const ns=h(`<section class="notes"><h2><span class="lbl">Notes</span></h2><textarea placeholder="Project notes…"></textarea></section>`);
+  const ta=ns.querySelector('textarea'); ta.value=p._note??'';
+  if(p._note===undefined&&!DEMO){ sb.from('todo_notes').select('*').eq('project_id',p.id).maybeSingle().then(r=>{ p._note=r.data?.body||''; p._noteId=r.data?.id; ta.value=p._note; }); }
+  ta.oninput=()=>{ clearTimeout(noteTimer); noteTimer=setTimeout(async()=>{ p._note=ta.value; if(DEMO) return;
+    const {error}=await sb.from('todo_notes').upsert({...(p._noteId?{id:p._noteId}:{}),owner_id:p.owner_id,project_id:p.id,date:null,body:ta.value,updated_at:new Date().toISOString()}).select().single().then(r=>{ if(r.data) p._noteId=r.data.id; return r; }); if(error) fail(error); },700); };
+  main.appendChild(ns);
+  // Sharing
+  if(mine){
+    const sh=h(`<section><h2><span class="lbl">Shared with</span><button class="act" data-share>+ Share</button></h2><div class="body"><div class="empty">Loading…</div></div></section>`);
+    sh.querySelector('[data-share]').onclick=()=>shareSheet('project',p.id,p.name);
+    loadShares().then(all=>{ const b=sh.querySelector('.body'); b.innerHTML=''; const mineS=all.filter(s=>s.target_type==='project'&&s.target_id===p.id); if(!mineS.length) b.appendChild(h('<div class="empty">Just you.</div>')); for(const s of mineS){ const r=h(`<div class="row"><div class="t">${esc(s.email)}</div><span class="tag src">${s.role}</span><button class="more">×</button></div>`); r.querySelector('.more').onclick=()=>unshare(s.id); b.appendChild(r);} }).catch(fail);
+    main.appendChild(sh);
+  }
+}
+function projectMenu(p){
+  const mine=p.owner_id===S.user.id;
+  const sh=sheet(`<h3>${esc(p.name)}</h3><label>Name</label><input type="text" id="pn" value="${esc(p.name)}"><label>Date</label><input type="date" id="pd" value="${p.event_date||''}"><label>Group</label>${groupInput('pg',p.group_name)}
+    <div class="actions">${mine?'<button class="btn sec" id="parch">Archive</button>':''}<span style="flex:1"></span><button class="btn sec" data-close>Close</button><button class="btn" id="psave">Save</button></div>`);
+  sh.querySelector('#psave').onclick=async()=>{ const name=sh.querySelector('#pn').value.trim()||p.name, event_date=sh.querySelector('#pd').value||null, group_name=sh.querySelector('#pg').value.trim()||null; closeSheet(); p.name=name; p.event_date=event_date; p.group_name=group_name; render(); if(DEMO) return; const {error}=await sb.from('todo_projects').update({name,event_date,group_name}).eq('id',p.id); if(error) fail(error); };
+  const a=sh.querySelector('#parch'); if(a) a.onclick=async()=>{ if(!confirm('Archive "'+p.name+'"? It leaves the lists but nothing is deleted.')) return; closeSheet(); S.projects=S.projects.filter(x=>x.id!==p.id); S.view='projects'; render(); if(DEMO) return; const {error}=await sb.from('todo_projects').update({archived:true}).eq('id',p.id); if(error) fail(error); };
+}
+async function loadShares(){ if(DEMO) return []; return await rpc('todo_my_shares'); }
+function shareSheet(type,id,name){
+  const sh=sheet(`<h3>Share ${esc(name)}</h3><label>Their email (must already have a login)</label><input type="email" id="se" placeholder="name@example.com">
+    <label>Access</label><select id="sr"><option value="view">Can view</option><option value="edit" selected>Can edit</option></select>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="sok">Share</button></div>`);
+  sh.querySelector('#sok').onclick=async()=>{ const email=sh.querySelector('#se').value.trim(), role=sh.querySelector('#sr').value; if(!email) return; closeSheet(); if(DEMO){ toast('Shared (demo)'); return; } try{ await rpc('todo_share',{p_type:type,p_id:id,p_email:email,p_role:role}); toast('Shared with '+email); render(); if(type==='project') budgetShareCheck(name,email,role); }catch(e){ fail(e); } };
+}
+/* After sharing a project: make sure its Budget (same name) is shared with the same person — create it if there isn't one.
+   Goes through Budget's own functions (bud_project_budget_status / bud_project_budget_share); if Budget hasn't added them yet, this quietly does nothing. */
+async function budgetShareCheck(name,email,role){
+  let st; try{ st=await rpc('bud_project_budget_status',{p_name:name,p_email:email}); }catch(e){ console.warn('budget check unavailable',e.message); return; }
+  if(!st||st.shared) return;
+  const msg=st.exists?`Budget "${esc(name)}" isn't shared with ${esc(email)}.`:`There's no budget for "${esc(name)}" yet.`;
+  const sh=sheet(`<h3>Budget too?</h3><div style="font-size:14px;line-height:1.45;margin-bottom:12px">${msg}</div>
+    <div class="actions"><button class="btn sec" data-close>Skip</button><button class="btn" id="bs-go">${st.exists?'Share the budget':'Create it and share'}</button></div>`);
+  sh.querySelector('#bs-go').onclick=async()=>{ closeSheet(); try{ await rpc('bud_project_budget_share',{p_name:name,p_email:email,p_role:role,p_create:!st.exists}); toast(st.exists?'Budget shared with '+email:'Budget created and shared with '+email); }catch(e){ fail(e); } };
+}
+async function unshare(id){ if(DEMO) return; const {error}=await sb.from('todo_shares').delete().eq('id',id); if(error) fail(error); render(); }
+
+/* ---------------- settings ---------------- */
+async function renderSettings(main){
+  main.innerHTML='';
+  const sec=h(`<section class="settings"><h2><span class="lbl">Settings</span></h2>
+    <div class="row"><div class="t">Google Calendar</div><button class="btn sm ${S.gconnected?'sec':''}" id="gbtn">${S.gconnected?'Disconnect':'Connect'}</button></div>
+    <div class="row" id="calrow"><div class="t">New events go to</div><select id="defcal"><option>Loading…</option></select></div>
+    <div class="row"><div class="t">Meal Plan opens on</div><span class="toggle"><button data-mv="day" class="${S.mealView==='day'?'on':''}">Today</button><button data-mv="week" class="${S.mealView==='week'?'on':''}">Week</button></span></div>
+    <div class="row"><div class="t">Water goal (glasses)</div><select id="wgoal">${[4,5,6,7,8,9,10,12].map(n=>`<option ${n===(S.water?.goal||8)?'selected':''}>${n}</option>`).join('')}</select></div>
+    <div class="row"><div class="t">Budget line shows</div><span class="toggle">${[['payday','By payday'],['month','This month'],['off','Off']].map(([k,l])=>`<button data-bw="${k}" class="${(S.settings.budget_window||'payday')===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Style</div><span class="toggle">${[['glass','Glass'],['flat','Flat'],['paper','Paper']].map(([k,l])=>`<button data-ap="style" data-v="${k}" class="${appearance().style===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Background</div><span class="toggle">${[['sage','Sage'],['sunset','Sunset'],['ocean','Ocean'],['mono','Mono'],['none','None']].map(([k,l])=>`<button data-ap="wash" data-v="${k}" class="${appearance().wash===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Accent</div><span class="swatches">${Object.keys(ACCENTS).map(k=>`<button class="swatch ${appearance().accent===k?'on':''}" data-ap="accent" data-v="${k}" title="${k}" style="background:${ACCENTS[k]}"></button>`).join('')}</span></div>
+    <div class="row"><div class="t">Title font</div><span class="toggle">${[['script','Script'],['serif','Serif'],['clean','Clean']].map(([k,l])=>`<button data-ap="font" data-v="${k}" class="${appearance().font===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">To Do lines (desktop)</div><span class="toggle">${[['','Auto'],[14,'14'],[18,'18'],[22,'22'],[26,'26'],[30,'30']].map(([k,l])=>`<button data-ap="todo_lines" data-v="${k}" class="${String(appearance().todo_lines||'')===String(k)?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Row spacing</div><span class="toggle">${[['comfy','Comfortable'],['compact','Compact']].map(([k,l])=>`<button data-ap="density" data-v="${k}" class="${appearance().density===k?'on':''}">${l}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Theme</div><span class="toggle">${['light','dark','system'].map(t=>`<button data-th="${t}" class="${(localStorage.getItem('todo_theme')||'system')===t?'on':''}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</span></div>
+    <div class="row"><div class="t">Resync app <span class="roll">· build ${BUILD}</span></div><button class="btn sm sec" id="resync">Resync</button></div>
+    <div class="row"><div class="t">Board mode (wall screen)</div><button class="btn sm sec" id="board">Open</button></div>
+    <div class="row"><div class="t">Install on this device</div><button class="btn sm ${isInstalled()?'sec':''}" id="inst">${isInstalled()?'Installed':'Install'}</button></div>
+    <div class="row"><div class="t">Reset section layout (phone)</div><button class="btn sm sec" id="lay">Reset</button></div>
+    <div class="row"><div class="t">Password <span class="roll">· same login for every family app</span></div><button class="btn sm sec" id="chpw">Change</button></div>
+    <div class="row"><div class="t">${esc(S.user.email)}</div><span style="display:flex;gap:8px"><button class="btn sm sec" id="outall" title="Sign out on every device">Sign out everywhere</button><button class="btn sm sec" id="out">Sign out</button></span></div>
+    <div class="empty">Daily Planner · build ${BUILD}</div></section>`);
+  sec.querySelector('#gbtn').onclick=async()=>{ if(!S.gconnected) googleConnect(); else { if(!confirm('Disconnect Google Calendar?')) return; try{ await fn('todo-google',{action:'disconnect'}); S.gconnected=false; S.calendars=null; S.events={}; render(); }catch(e){ fail(e); } } };
+  sec.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{ S.mealView=b.dataset.mv; saveSettings({meal_view:S.mealView}); render(); });
+  sec.querySelector('#wgoal').onchange=async e=>{ const goal=Number(e.target.value); S.water={...(S.water||{glasses:0}),goal}; if(DEMO) return; const {error}=await sb.from('todo_water').upsert({owner_id:S.user.id,date:S.date,glasses:S.water.glasses||0,goal}); if(error) fail(error); };
+  sec.querySelectorAll('[data-bw]').forEach(b=>b.onclick=async()=>{ await saveSettings({budget_window:b.dataset.bw}); await loadBudget(); render(); });
+  sec.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{ const a=appearance(); a[b.dataset.ap]=b.dataset.v; applyAppearance(a); saveSettings({appearance:a}); render(); });
+  sec.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{ localStorage.setItem('todo_theme',b.dataset.th); applyTheme(); render(); });
+  sec.querySelector('#resync').onclick=resync;
+  sec.querySelector('#board').onclick=()=>{ location.search='?board'; };
+  sec.querySelector('#inst').onclick=installSheet;
+  sec.querySelector('#lay').onclick=()=>{ saveSettings({section_layout:DEFAULT_LAYOUT}); toast('Layout reset'); };
+  sec.querySelector('#out').onclick=async()=>{ await sb.auth.signOut({scope:'local'}); location.reload(); };
+  sec.querySelector('#outall').onclick=async()=>{ if(!confirm('Sign out on every device and app?')) return; await sb.auth.signOut({scope:'global'}); location.reload(); };
+  sec.querySelector('#chpw').onclick=()=>changePasswordSheet(false);
+  main.appendChild(sec);
+  if(S.asst){ const r=h('<div class="row"><div class="t">Email accounts</div><button class="btn sm sec">Open</button></div>'); r.querySelector('button').onclick=()=>{ S.view='accounts'; render(); }; sec.querySelector('.row').after(r); }
+  // shared lists (daily)
+  const mineLists=S.lists.filter(l=>!l.project_id&&l.owner_id===S.user.id);
+  const sh=h(`<section><h2><span class="lbl">Sharing</span></h2><div class="body"></div></section>`); const b=sh.querySelector('.body');
+  for(const l of mineLists){ const r=h(`<div class="row"><div class="t">${esc(l.name)} <span class="tag src">${l.kind}</span></div><button class="act" style="color:var(--accent);font-size:13px">+ Share</button><span class="shl" data-id="${l.id}"></span></div>`); r.querySelector('.act').onclick=()=>shareSheet('list',l.id,l.name); b.appendChild(r); }
+  main.appendChild(sh);
+  main.appendChild(keywordsSection());
+  if(!DEMO){
+    loadShares().then(all=>{ for(const s of all.filter(x=>x.target_type==='list')){ const slot=sh.querySelector(`.shl[data-id="${s.target_id}"]`); if(!slot) continue; const t=h(`<span class="tag src" title="Remove">${esc(s.email)} ×</span>`); t.style.cursor='pointer'; t.onclick=()=>unshare(s.id); slot.appendChild(t);} }).catch(()=>{});
+    if(S.gconnected){ await loadCalendars(); const sel=sec.querySelector('#defcal'); const cals=(S.calendars||[]).filter(c=>c.writable); sel.innerHTML=cals.map(c=>`<option value="${esc(c.id)}" ${c.id===(S.settings.default_calendar_id||cals.find(x=>x.primary)?.id)?'selected':''}>${esc(c.name)}</option>`).join(''); sel.onchange=()=>saveSettings({default_calendar_id:sel.value}); }
+    else sec.querySelector('#calrow').remove();
+  } else sec.querySelector('#defcal').innerHTML='<option>Family</option><option>Personal</option>';
+  if(S.gconnected&&S.calendars){
+    const cs=h(`<section><h2><span class="lbl">Calendars shown in Schedule</span></h2><div class="body"></div></section>`); const cb=cs.querySelector('.body');
+    for(const c of S.calendars){
+      const on=!hiddenCals().includes(c.id);
+      const r=h(`<div class="row"><span class="dot" style="width:10px;height:10px;border-radius:50%;background:${esc(c.color||'#888')};flex:none"></span><div class="t">${esc(c.name)}</div><button class="sw ${on?'on':''}"></button></div>`);
+      r.querySelector('.sw').onclick=async()=>{ let hc=hiddenCals().slice(); if(hc.includes(c.id)) hc=hc.filter(x=>x!==c.id); else hc.push(c.id); await saveSettings({hidden_calendars:hc}); render(); };
+      cb.appendChild(r);
+    }
+    main.appendChild(cs);
+  }
+}
+
+
+/* ---- Settings: Keywords ---- */
+const KW_TARGETS={todo:'To Do List',priority:'Top Priority',meal:'Meal Plan',shopping:'Shopping List',notes:'Notes'};
+function keywordsSection(){
+  const sec=h(`<section><h2><span class="lbl">Keywords</span></h2><div class="empty" style="padding:0 0 8px">A calendar event whose title starts with a keyword also shows in that section — "Task - Meet about SNC" puts "Meet about SNC" on the To Do List. For a shopping list, the items go one per line in the event's description.</div><div class="body kwchips"></div>
+    <div class="kwadd"><input id="kw-kw" placeholder="Keyword"><select id="kw-t">${Object.entries(KW_TARGETS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>
+      <select id="kw-slot" style="display:none">${['breakfast','lunch','dinner'].map(x=>`<option value="${x}">${x}</option>`).join('')}</select>
+      <select id="kw-list" style="display:none">${S.lists.filter(l=>l.kind==='shopping'&&!l.project_id).map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select>
+      <label class="kwkeep"><input type="checkbox" id="kw-keep" checked> keep in Schedule</label><button class="btn sm" id="kw-add">Add</button></div></section>`);
+  const b=sec.querySelector('.body');
+  const rules=kwRules();
+  if(!rules.length) b.appendChild(h('<div class="empty">No keywords yet.</div>'));
+  rules.forEach((r,i)=>{
+    const where=KW_TARGETS[r.target]+(r.target==='meal'?` · ${r.slot||'dinner'}`:r.target==='shopping'?` · ${esc(S.lists.find(l=>l.id===r.list_id)?.name||'?')}`:'');
+    const row=h(`<span class="kwchip" title="${r.keep===false?'Moved out of Schedule':'Also stays in Schedule'}"><b>${esc(r.kw)}</b><span class="roll">→ ${where}</span><button class="act" title="Remove">×</button></span>`);
+    row.querySelector('.act').onclick=async()=>{ const next=rules.filter((_,j)=>j!==i); await saveSettings({keywords:next}); render(); };
+    b.appendChild(row);
+  });
+  const t=sec.querySelector('#kw-t'), slot=sec.querySelector('#kw-slot'), list=sec.querySelector('#kw-list');
+  const sync=()=>{ slot.style.display=t.value==='meal'?'':'none'; list.style.display=t.value==='shopping'?'':'none';
+    if(t.value==='shopping'){ const kw=sec.querySelector('#kw-kw').value.trim().toLowerCase(); const m=[...list.options].find(o=>o.text.toLowerCase()===kw); if(m) list.value=m.value; } };
+  t.onchange=sync; sec.querySelector('#kw-kw').oninput=sync;
+  sec.querySelector('#kw-add').onclick=async()=>{
+    const kw=sec.querySelector('#kw-kw').value.trim(); if(!kw) return;
+    if(rules.some(r=>r.kw.toLowerCase()===kw.toLowerCase())){ toast('That keyword is already set'); return; }
+    const rule={kw,target:t.value,keep:sec.querySelector('#kw-keep').checked};
+    if(t.value==='meal') rule.slot=slot.value;
+    if(t.value==='shopping'){ if(!list.value){ toast('Make a shopping list first'); return; } rule.list_id=list.value; }
+    await saveSettings({keywords:[...rules,rule]}); render();
+  };
+  return sec;
+}
+
+/* ---------------- install ---------------- */
+async function installSheet(){
+  if(isInstalled()){ toast('Already installed on this device'); return; }
+  if(installPrompt){ installPrompt.prompt(); const r=await installPrompt.userChoice; installPrompt=null; if(r.outcome==='accepted') toast('Installed'); return; }
+  const ua=navigator.userAgent; const ios=/iPhone|iPad|iPod/.test(ua); const android=/Android/.test(ua);
+  const steps=ios?['Tap the Share button (square with an arrow) in Safari.','Scroll and tap "Add to Home Screen".','Tap Add.']
+    :android?['Tap the ⋮ menu in Chrome (top right).','Tap "Add to Home screen" or "Install app".','Tap Install.']
+    :['In Chrome or Edge, click the install icon at the right end of the address bar.','Or open the browser menu and choose "Install Daily Planner".'];
+  sheet(`<h3>Install Daily Planner</h3><div style="color:var(--mute);font-size:13px">Puts it on your home screen like an app, no browser bar.</div><ol class="steps" style="margin-top:12px">${steps.map(x=>`<li>${esc(x)}</li>`).join('')}</ol><div class="actions"><button class="btn" data-close>Got it</button></div>`);
+}
+
+/* ---------------- password ---------------- */
+function changePasswordSheet(recovery){
+  const sh=sheet(`<h3>${recovery?'Set a new password':'Change password'}</h3><div style="color:var(--mute);font-size:13px">This changes it for every family app at once.</div>
+    <label>New password</label><input type="password" id="pw1" autocomplete="new-password"><label>Again</label><input type="password" id="pw2" autocomplete="new-password">
+    <div class="err" id="pwerr"></div><div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="pwok">Save</button></div>`);
+  sh.querySelector('#pwok').onclick=async()=>{ const a=sh.querySelector('#pw1').value, b=sh.querySelector('#pw2').value, err=sh.querySelector('#pwerr');
+    if(a.length<8){ err.textContent='At least 8 characters.'; return; } if(a!==b){ err.textContent='They don\'t match.'; return; }
+    const {error}=await sb.auth.updateUser({password:a}); if(error){ err.textContent=error.message; return; } closeSheet(); toast('Password changed'); if(recovery) history.replaceState(null,'',location.pathname); };
+}
+
+/* ---------------- sheet ---------------- */
+function sheet(inner){
+  closeSheet();
+  const ov=h(`<div class="overlay"><div class="sheet">${inner}</div></div>`);
+  ov.onclick=e=>{ if(e.target===ov) closeSheet(); };
+  ov.querySelectorAll('[data-close]').forEach(b=>b.onclick=closeSheet);
+  document.body.appendChild(ov); return ov.querySelector('.sheet');
+}
+function closeSheet(){ document.querySelectorAll('.overlay').forEach(o=>o.remove()); }
+
+/* ---------------- Task AI Assistant (owner only) ---------------- */
+const ASST_LABEL={reply:['Reply','proj'],action:['Action','pri'],fyi:['FYI','src'],junk:['Junk','src']};
+const GMAIL_READ='https://www.googleapis.com/auth/gmail.readonly';
+async function loadAsst(){
+  if(DEMO) return;
+  try{
+    if(!S.asst&&!(await rpc('core_is_owner'))) return;
+    const cols='id,account_id,sender,subject,received_at,label,task,link', since=new Date(Date.now()-2*864e5).toISOString();
+    const [acc,want,rest,set]=await Promise.all([
+      sb.from('asst_accounts').select('id,provider,address,name,status,last_checked_at,last_error').order('created_at'),
+      sb.from('asst_items').select(cols).eq('state','new').in('label',['reply','action']).order('received_at',{ascending:false}).limit(200),
+      sb.from('asst_items').select(cols).eq('state','new').in('label',['fyi','junk']).gte('received_at',since).order('received_at',{ascending:false}).limit(200),
+      sb.from('asst_settings').select('start_hour,end_hour').maybeSingle()
+    ]);
+    for(const r of [acc,want,rest,set]) if(r.error) throw r.error;
+    S.asst={accounts:acc.data,want:want.data,rest:rest.data,hours:set.data||{start_hour:6,end_hour:22}};
+    render();
+  }catch(e){ console.error('assistant',e); }
+}
+function asstChecked(){ const t=S.asst.accounts.map(a=>a.last_checked_at).filter(Boolean).sort().pop(); return t?'Checked '+fmtTime(t):''; }
+function goAccounts(){ S.view='accounts'; render(); window.scrollTo(0,0); }
+function toastUndo(msg,undo){ document.querySelectorAll('.toast.un').forEach(t=>t.remove()); const t=h(`<div class="toast un"><span>${esc(msg)}</span><button>Undo</button></div>`);
+  t.querySelector('button').onclick=()=>{ t.remove(); undo(); }; document.body.appendChild(t); setTimeout(()=>t.remove(),6000); }
+function asstTake(id){ for(const k of ['want','rest']) S.asst[k]=S.asst[k].filter(x=>x.id!==id); render(); }
+async function asstDo(id,call,args,msg){
+  asstTake(id);
+  if(DEMO){ if(call==='asst_item_add'){ const l=args.p_list||dailyTodoList().id; await addItem(l,args.p_title,{source:'Email',due_date:args.p_due||null}); } toast(msg); return; }
+  try{ await rpc(call,args); if(call==='asst_item_add') await refreshItems();
+    toastUndo(msg,async()=>{ try{ await rpc('asst_item_undo',{p_item:id}); await refreshItems(); await loadAsst(); }catch(e){ fail(e); } }); }
+  catch(e){ fail(e); await loadAsst(); }
+}
+function asstRow(m){
+  const [lab,cls]=ASST_LABEL[m.label];
+  const r=h(`<div class="row amail"><button class="box" aria-label="Add to To Do: ${esc(m.task)}"></button><button class="t">${esc(m.task)}<span class="roll">${esc(m.sender)}</span></button><span class="tag ${cls}">${lab}</span><a class="go" href="${esc(m.link)}" target="_blank" rel="noopener" aria-label="Open the email from ${esc(m.sender)}">↗</a></div>`);
+  r.querySelector('.box').onclick=()=>asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:m.task},'Added to To Do List');
+  r.querySelector('.t').onclick=()=>asstSheet(m);
+  return r;
+}
+function secInbox(){
+  const a=S.asst, n=a.want.length;
+  const sec=h(`<section data-key="inbox">${secHead('inbox',`<span class="sum">${asstChecked()}</span><button class="act" data-acc>Accounts</button>`)}<div class="body"></div></section>`);
+  if(n) sec.querySelector('.lbl').insertAdjacentHTML('beforeend',` <span class="count">${n}</span>`);
+  sec.querySelector('[data-acc]').onclick=goAccounts;
+  const b=sec.querySelector('.body');
+  const bad=a.accounts.filter(x=>x.status==='signin');
+  if(bad.length){ const r=h(`<div class="row amail"><span class="adot bad"></span><button class="t">${esc(bad.map(x=>x.name).join(', '))}: sign in again</button></div>`); r.querySelector('.t').onclick=goAccounts; b.appendChild(r); }
+  if(!a.accounts.length) b.appendChild(h('<div class="empty">No mailboxes yet. Open Accounts to add one.</div>'));
+  else if(!n) b.appendChild(h('<div class="empty">Nothing to pick.</div>'));
+  for(const m of a.want) b.appendChild(asstRow(m));
+  if(a.rest.length){
+    const f=h(`<button class="row afold ${S.asstMore?'open':''}" aria-expanded="${S.asstMore}"><span class="chev"></span><span class="t" style="text-align:left">FYI and junk</span>${a.rest.length}</button>`);
+    f.onclick=()=>{ S.asstMore=!S.asstMore; render(); }; b.appendChild(f);
+    if(S.asstMore) for(const m of a.rest) b.appendChild(asstRow(m));
+  }
+  return sec;
+}
+function asstPlaces(){ // the daily list first, then every project list you can add to
+  const out=[], d=dailyTodoList(); if(d) out.push([d.id,'To Do List']);
+  for(const p of S.projects) { const ls=projectLists(p.id); for(const l of ls) out.push([l.id,ls.length>1?p.name+' › '+l.name:p.name]); }
+  return out;
+}
+function asstSheet(m){
+  const acc=S.asst.accounts.find(x=>x.id===m.account_id), places=asstPlaces();
+  const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>
+    <label for="as-t">Task</label><input type="text" id="as-t" value="${esc(m.task)}">
+    <label for="as-l">Add to</label><select id="as-l">${places.map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>
+    <label for="as-d">Due (optional)</label><input type="date" id="as-d">
+    <div class="actions"><button class="btn sec" id="as-x">Dismiss</button><a class="btn sec" style="text-decoration:none" href="${esc(m.link)}" target="_blank" rel="noopener">Open email</a><span style="flex:1"></span><button class="btn" id="as-ok">Add</button></div>`);
+  sh.querySelector('#as-x').onclick=()=>{ closeSheet(); asstDo(m.id,'asst_item_dismiss',{p_item:m.id},'Dismissed. The email is untouched.'); };
+  sh.querySelector('#as-ok').onclick=()=>{ const l=sh.querySelector('#as-l'), title=sh.querySelector('#as-t').value.trim()||m.task, due=sh.querySelector('#as-d').value||null;
+    const place=l.options[l.selectedIndex]?.text||'To Do List', id=l.value; closeSheet(); asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:title,p_list:id||null,p_due:due},'Added to '+place); };
+}
+function renderAccounts(main){
+  main.innerHTML='';
+  if(!S.asst){ main.appendChild(h('<div class="empty">Loading…</div>')); return; }
+  const sec=h(`<section><h2><span class="lbl">Accounts</span><button class="act" data-new>+ Add mailbox</button></h2><div class="body"></div></section>`), b=sec.querySelector('.body');
+  sec.querySelector('[data-new]').onclick=addMailbox;
+  if(!S.asst.accounts.length) b.appendChild(h('<div class="empty">No mailboxes yet.</div>'));
+  for(const a of S.asst.accounts){
+    const again=a.status==='signin', err=!again&&a.last_error;
+    const r=h(`<div class="row amail"><span class="adot ${again||err?'bad':''}"></span><span class="t">${esc(a.name)}<span class="roll">${a.provider==='gmail'?'Gmail':'Outlook'}</span></span>${again?'<button class="tag urg">Sign in again</button>':err?'<span class="tag urg">Check failed</span>':`<span class="roll">${a.last_checked_at?fmtTime(a.last_checked_at):'Not yet'}</span>`}<button class="more" aria-label="Options for ${esc(a.name)}">⋯</button></div>`);
+    if(again) r.querySelector('.urg').onclick=()=>mailSignIn(a.name,a.address);
+    r.querySelector('.more').onclick=()=>mailboxMenu(a);
+    b.appendChild(r);
+  }
+  b.appendChild(h('<div class="row amail" style="color:var(--mute)"><span class="adot off"></span><span class="t">Auburn<span class="roll">Outlook</span></span><span class="roll">Later</span></div>'));
+  main.appendChild(sec);
+  const H=S.asst.hours, lab=x=>(x%12||12)+(x<12?' AM':' PM'), opts=(from,to,v)=>{ let o=''; for(let i=from;i<=to;i++) o+=`<option value="${i}" ${i===v?'selected':''}>${lab(i)}</option>`; return o; };
+  const c=h(`<section class="settings"><h2><span class="lbl">Checks</span><span class="sum">Every 15 minutes</span></h2><div class="row"><div class="t">Hours <span class="roll">Central</span></div><select id="ah-s" aria-label="Start">${opts(4,11,H.start_hour)}</select> to <select id="ah-e" aria-label="End">${opts(12,23,H.end_hour)}</select></div></section>`);
+  const save=async()=>{ H.start_hour=Number(c.querySelector('#ah-s').value); H.end_hour=Number(c.querySelector('#ah-e').value); if(DEMO) return;
+    const {error}=await sb.from('asst_settings').upsert({owner_id:S.user.id,...H,updated_at:new Date().toISOString()}); if(error) fail(error); else toast('Saved'); };
+  c.querySelectorAll('select').forEach(x=>x.onchange=save);
+  main.appendChild(c);
+}
+function addMailbox(){
+  const sh=sheet(`<h3>Add mailbox</h3><div style="color:var(--mute);font-size:13px">You sign in on Google's own page. The assistant can read mail only. It can't send, move or delete.</div>
+    <label for="am-n">Name it</label><input type="text" id="am-n" maxlength="60" placeholder="Personal">
+    <button class="btn sec abtn" id="am-g">Sign in with Google</button><button class="btn sec abtn" disabled>Microsoft is coming next</button>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button></div>`);
+  sh.querySelector('#am-g').onclick=()=>mailSignIn(sh.querySelector('#am-n').value.trim());
+}
+function mailSignIn(name,address){
+  if(DEMO){ closeSheet(); toast('Opens Google sign-in'); return; }
+  const state='asst.'+crypto.randomUUID();
+  sessionStorage.setItem('asst_oauth',JSON.stringify({state,name:name||''}));
+  const p=new URLSearchParams({client_id:GOOGLE_CLIENT_ID,redirect_uri:location.origin,response_type:'code',scope:GMAIL_READ,access_type:'offline',prompt:'consent select_account',state,...(address?{login_hint:address}:{})});
+  location.href='https://accounts.google.com/o/oauth2/v2/auth?'+p;
+}
+async function handleMailReturn(q){
+  let saved=null; try{ saved=JSON.parse(sessionStorage.getItem('asst_oauth')||'null'); }catch{} sessionStorage.removeItem('asst_oauth');
+  history.replaceState(null,'',location.pathname);
+  if(!saved||saved.state!==q.get('state')){ toast('That sign-in expired. Try adding the mailbox again.'); return; }
+  S.view='accounts';
+  if(!q.get('code')){ toast('Mailbox not added'); return; }
+  try{
+    const d=await fn('asst-connect',{action:'exchange',code:q.get('code'),name:saved.name});
+    toast('Mailbox added. Checking it now…');
+    checkMailbox(d.account_id);
+  }catch(e){ console.error(e); setTimeout(()=>sheet(`<h3>Mailbox not added</h3><div style="font-size:14px">${esc(e?.message||String(e))}</div><div class="actions"><button class="btn" data-close>OK</button></div>`),300); }
+}
+async function checkMailbox(id){
+  if(DEMO){ toast('Checked'); return; }
+  try{ const r=await fn('asst-sync',{account_id:id}); toast(r.busy?'Already checking':`${r.emails} new email${r.emails===1?'':'s'}, ${r.tasks} to pick from`); }catch(e){ fail(e); }
+  await loadAsst();
+}
+function mailboxMenu(a){
+  const sh=sheet(`<h3>${esc(a.name)}</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(a.address)}${a.last_error?`<br><span style="color:var(--urgent)">${esc(a.last_error)}</span>`:''}</div>
+    <label for="mm-n">Name</label><input type="text" id="mm-n" maxlength="60" value="${esc(a.name)}">
+    ${a.status==='ok'?'<button class="btn sec abtn" id="mm-c">Check now</button>':'<button class="btn sec abtn" id="mm-s">Sign in again</button>'}<button class="btn sec abtn" id="mm-r" style="color:var(--urgent)">Remove mailbox</button>
+    <div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="mm-ok">Save</button></div>`);
+  const c=sh.querySelector('#mm-c'); if(c) c.onclick=()=>{ closeSheet(); toast('Checking…'); checkMailbox(a.id); };
+  const s=sh.querySelector('#mm-s'); if(s) s.onclick=()=>mailSignIn(a.name,a.address);
+  sh.querySelector('#mm-r').onclick=async()=>{ if(!confirm(`Remove ${a.name}? Its suggestions go away. Tasks you already added stay, and the mailbox itself isn't touched.`)) return; closeSheet();
+    if(DEMO){ S.asst.accounts=S.asst.accounts.filter(x=>x!==a); render(); return; }
+    const {error}=await sb.from('asst_accounts').delete().eq('id',a.id); if(error) fail(error); else toast(a.name+' removed'); await loadAsst(); };
+  sh.querySelector('#mm-ok').onclick=async()=>{ const name=sh.querySelector('#mm-n').value.trim(); closeSheet(); if(!name||name===a.name) return; a.name=name; render(); if(DEMO) return;
+    const {error}=await sb.from('asst_accounts').update({name}).eq('id',a.id); if(error) fail(error); };
+}
+function demoAsst(){ const t=S.date+'T21:38:00', L='https://mail.google.com/'; return {hours:{start_hour:6,end_hour:22},
+  accounts:[{id:'a1',provider:'gmail',address:'me@example.com',name:'Personal',status:'ok',last_checked_at:t},{id:'a2',provider:'gmail',address:'office@example.com',name:'Church',status:'signin',last_checked_at:t}],
+  want:[{id:'m1',account_id:'a1',sender:'Dana Pruitt',subject:'Still good for Thursday at 4?',received_at:t,label:'reply',task:'Confirm Thursday showing',link:L},{id:'m2',account_id:'a2',sender:'Oakline Supply',subject:'W-9 needed',received_at:t,label:'action',task:'Send W-9 to vendor',link:L}],
+  rest:[{id:'m3',account_id:'a1',sender:'Parcel service',subject:'Delivered',received_at:t,label:'fyi',task:'Package left at front door',link:L}]}; }
+
+/* ---------------- demo data (?demo=1) ---------------- */
+function demoRangeEvents(n){ const out=[...(S.events[S.date]||[])]; for(let i=1;i<=n;i+=3){ const d=addDays(S.date,i); out.push({id:'r'+i,calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:i%2?'Task - Renew tag for the truck':'Parent night at school',start:d+'T17:00:00',end:d+'T18:00:00'}); } return out; }
+function demoState(){
+  const me='demo'; const d=S.date; const td=l=>({id:l,owner_id:me});
+  S.settings={meal_view:'day',section_layout:DEFAULT_LAYOUT,keywords:[{kw:'Task',target:'todo',keep:false},{kw:'Gro',target:'shopping',list_id:'L2',keep:true},{kw:'Dinner',target:'meal',slot:'dinner',keep:true},{kw:'Note',target:'notes',keep:false},{kw:'Priority',target:'priority',keep:true}]};
+  S.lists=[{id:'L1',kind:'todo',name:'To Do',project_id:null,owner_id:me},{id:'L2',kind:'shopping',name:'Gro',project_id:null,owner_id:me},{id:'L3',kind:'shopping',name:'Christmas',project_id:null,owner_id:me},{id:'L4',kind:'todo',name:'To Do',project_id:'P1',owner_id:me},{id:'L5',kind:'todo',name:'To Do',project_id:'P2',owner_id:me}];
+  S.projects=[{id:'P1',name:'Christmas Party',event_date:addDays(d,40),owner_id:me},{id:'P2',name:'Birthday trip',event_date:addDays(d,20),owner_id:me},
+    {id:'P3',name:'Greater Peace MBC – IT',event_date:null,group_name:'Greater Peace MBC',owner_id:me},{id:'P4',name:'To-Do App',event_date:null,group_name:'Personal apps',owner_id:me},{id:'P5',name:'Budget App',event_date:null,group_name:'Personal apps',owner_id:me},{id:'P6',name:'Turner Jones Management Group',event_date:null,group_name:'Turner Jones Management Group',owner_id:me},{id:'P7',name:'Digital Card',event_date:null,group_name:'Turner Jones Management Group',owner_id:me}];
+  S.lists.push({id:'L6',kind:'todo',name:'Notebook in the portal',project_id:'P3',owner_id:me},{id:'L6b',kind:'todo',name:'Network, switches and internet',project_id:'P3',owner_id:me},{id:'L6c',kind:'todo',name:'Members Portal',project_id:'P3',owner_id:me},{id:'L7',kind:'todo',name:'To Do',project_id:'P4',owner_id:me},{id:'L8',kind:'todo',name:'To Do',project_id:'P5',owner_id:me},{id:'L9',kind:'todo',name:'Websites',project_id:'P6',owner_id:me},{id:'L9b',kind:'todo',name:'Client portal',project_id:'P6',owner_id:me},{id:'L10',kind:'todo',name:'To Do',project_id:'P7',owner_id:me});
+  const c=addDays(d,-2)+'T12:00:00';
+  S.items=[{id:'i1',list_id:'L1',title:'Submit CACFP claim',urgent:true,created_at:d+'T08:00:00'},{id:'i2',list_id:'L1',title:'Call GoDaddy about DNS',created_at:c},{id:'i3',list_id:'L1',title:'Payroll upload',done:true,done_at:d+'T09:00:00',created_at:c},{id:'i4',list_id:'L1',title:'Return library books',created_at:d+'T08:00:00'},{id:'i5',list_id:'L1',title:'Order church A/V cables',priority:true,created_at:d+'T08:00:00'},
+    {id:'g1',list_id:'L2',title:'Dog food',priority:true,created_at:c},{id:'g2',list_id:'L2',title:'Chicken thighs',source:'Chicken fajitas',created_at:c},{id:'g3',list_id:'L2',title:'Bell peppers',source:'Chicken fajitas',created_at:c},{id:'g4',list_id:'L2',title:'Milk',done:true,created_at:c},{id:'g5',list_id:'L2',title:'Tortillas',source:'Chicken fajitas',created_at:c},{id:'x1',list_id:'L3',title:'Yard lights',priority:true,created_at:c},
+    {id:'p1',list_id:'L4',title:'Book the venue',priority:true,due_date:addDays(d,12),created_at:c},{id:'p2',list_id:'L4',title:'Send invites',due_date:addDays(d,25),created_at:c},{id:'p3',list_id:'L5',title:'Book hotel',priority:true,due_date:addDays(d,5),created_at:c},{id:'p4',list_id:'L5',title:'Pack',created_at:c},
+    {id:'q1',list_id:'L6',title:'Notebook in the portal (Staff and IT sections, blocked by role) (in progress)',source:'GPMBC-043',created_at:c},{id:'q2',list_id:'L6',title:'Paste the current portal file into the /portal Code Block',source:'GPMBC-052',done:true,done_at:d+'T09:00:00',created_at:c},{id:'q3',list_id:'L6',title:'Add the alarm and internet provider contacts in the Notebook (in progress)',source:'GPMBC-053',created_at:c},{id:'q4',list_id:'L6',title:'Retire the GPMBC IT Notebook Google Site',source:'GPMBC-057',due_date:addDays(d,6),created_at:c},{id:'q5',list_id:'L6',title:'Set who sees each part of the Notebook — waiting on Chris',source:'GPMBC-058',created_at:c},
+    {id:'q7',list_id:'L6b',title:'Replace the network switches — in phases',source:'GPMBC-030',created_at:c},{id:'q8',list_id:'L6b',title:'Cut over to the new internet provider',source:'GPMBC-012',done:true,done_at:c,created_at:c},{id:'q9',list_id:'L6c',title:'Test the Members Portal on real phones and computers (in progress)',source:'GPMBC-040',created_at:c},
+    {id:'q10',list_id:'L7',title:'Update the To-Do white paper and Drive backup',source:'TODO-001',created_at:c},{id:'q11',list_id:'L8',title:'Upload the v81 index.html — waiting on Chris',source:'BUD-005',created_at:c},{id:'q13',list_id:'L9',title:'Send a headshot and three splash photos — waiting on Chris',source:'TJMG-035',created_at:c},{id:'q15',list_id:'L9b',title:'Try the client portal on himself — waiting on Chris',source:'TJMG-032',created_at:c},{id:'q14',list_id:'L10',title:'Confirm the TEST ONLY label is gone from the Google Wallet pass — waiting on Chris',source:'CARD-002',created_at:c}].map(i=>({done:false,priority:false,urgent:false,...i}));
+  S.pcounts=[{project_id:'P1',open_count:2},{project_id:'P2',open_count:2},{project_id:'P3',open_count:6},{project_id:'P4',open_count:1},{project_id:'P5',open_count:1},{project_id:'P6',open_count:2},{project_id:'P7',open_count:1}];
+  S.meals=[{id:'m1',date:d,slot:'breakfast',title:'Eggs & grits'},{id:'m2',date:d,slot:'lunch',title:'Leftover chili'},{id:'m3',date:addDays(d,1),slot:'dinner',title:'Chicken fajitas',recipe:demoRecipe('Chicken fajitas')}];
+  S.water={glasses:3,goal:8}; S.note={body:'Ask Beau about the Intune pilot dates.'};
+  S.gconnected=true; S.calendars=[{id:'c1',name:'Family',writable:true,primary:true},{id:'c2',name:'Personal',writable:true}];
+  S.events={[d]:[{id:'e1',calendar_id:'c3',calendar_name:'Work',color:'#3A5BA0',title:'Standup',start:d+'T08:00:00',end:d+'T08:30:00'},{id:'e2',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Lunch w/ Beau',start:d+'T12:30:00',end:d+'T13:30:00'},{id:'e3',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Dentist',start:d+'T16:30:00',end:d+'T17:30:00'},{id:'e4',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Tech ministry call',start:d+'T18:00:00',end:d+'T19:00:00'},{id:'e5',calendar_id:'c2',calendar_name:'AU Personal',color:'#7A4E9E',title:'Task - Meet about SNC - SunCHECK',start:d+'T10:00:00',end:d+'T10:30:00'},{id:'e6',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Gro - Walmart run',start:d+'T17:30:00',end:d+'T18:00:00',description:'Paper towels\nCoffee\nBananas'},{id:'e7',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Note: Bring the projector home',start:d,end:addDays(d,1),all_day:true},{id:'e9',calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:'Dinner: Tacos',start:d+'T18:30:00',end:d+'T19:30:00'},{id:'e8',calendar_id:'c2',calendar_name:'Personal',color:'#1F6F5C',title:'Priority - Sign the listing agreement',start:d+'T14:00:00',end:d+'T14:30:00'}]};
+  S.links=[{owner_id:me,calendar_id:'c1',google_event_id:'e3',title:'4:30 Dentist',priority:true,urgent:false},{owner_id:me,calendar_id:'c2',google_event_id:'e2',title:'12:30 Lunch w/ Beau',priority:true,urgent:false}];
+  const L=id=>S.lists.find(l=>l.id===id), P=id=>S.projects.find(p=>p.id===id);
+  S.top=[...S.items.filter(i=>!i.done&&(i.urgent||i.priority||(L(i.list_id).project_id&&i.due_date))).map(i=>({...i,kind:'item',list_kind:L(i.list_id).kind,list_name:L(i.list_id).name,project_name:P(L(i.list_id).project_id)?.name})),
+    ...S.links.map(l=>({id:l.google_event_id,kind:'calendar',title:l.title,urgent:l.urgent,priority:l.priority,due_date:d}))];
+  S.shopTab='L2'; S.asst=demoAsst();
+}
+function demoRecipe(t){ return {title:t,servings:4,time_minutes:30,ingredients:[{item:'chicken thighs',amount:'1.5 lb'},{item:'bell peppers',amount:'3'},{item:'onion',amount:'1 large'},{item:'tortillas',amount:'8'},{item:'fajita seasoning',amount:'2 tbsp'},{item:'sour cream',amount:'1 cup'}],steps:['Slice chicken, peppers and onion.','Toss chicken in seasoning.','Sear chicken in a hot skillet 6–7 min.','Add peppers and onion, cook 5 min.','Warm tortillas and serve.']}; }
+
+/* ---------------- update check / resync ---------------- */
+async function checkForUpdate(auto){
+  if(DEMO||location.protocol!=='https:') return;
+  try{
+    const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}); const txt=await r.text();
+    const m=txt.match(/const BUILD = (\d+)/); const latest=m?Number(m[1]):0;
+    if(latest>BUILD){
+      if(BOARD||auto==='reload'){ resync(); return; }
+      if(document.getElementById('upd')) return;
+      const bar=h(`<div id="upd" class="toast" style="display:flex;gap:14px;align-items:center;bottom:auto;top:12px">New version (build ${latest}) ready <button style="color:#8FC7F2;font-weight:600" id="upd-go">Update now</button></div>`);
+      bar.querySelector('#upd-go').onclick=resync; document.body.appendChild(bar);
+    }
+  }catch{}
+}
+async function resync(){
+  try{ if('caches' in window){ for(const k of await caches.keys()) await caches.delete(k); } }catch{}
+  try{ if(navigator.serviceWorker){ const regs=await navigator.serviceWorker.getRegistrations(); for(const r of regs){ await r.update().catch(()=>{}); } } }catch{}
+  location.replace(location.pathname+(BOARD?'?board&':'?')+'v='+Date.now());
+}
+setTimeout(()=>checkForUpdate(),4000);
+setInterval(()=>checkForUpdate(),10*60*1000);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='visible') return; checkForUpdate(); refreshOnReturn(); });
+window.addEventListener('focus',refreshOnReturn);
+let lastRefresh=0;
+async function refreshOnReturn(){ // coming back to the tab/app: pull fresh numbers (Budget line, tasks, calendar) — at most once a minute
+  if(!S.user||DEMO||Date.now()-lastRefresh<60000) return; lastRefresh=Date.now();
+  try{ await loadDay(); }catch{} loadBudget(); loadAsst(); if(S.gconnected) loadEvents(S.date,true); render();
+}
+
+/* ---------------- daily refresh (every page) ---------------- */
+// Every 5 minutes: fresh tasks, calendar and Budget numbers. At midnight: if you were looking at "today", move to the new day.
+let _today=today();
+setInterval(async()=>{ if(!S.user||DEMO) return; try{ await loadDay(); }catch{} if(S.gconnected) loadEvents(S.date,true); loadBudget(); loadAsst(); render(); },5*60*1000);
+setInterval(()=>{ const t=today(); if(t!==_today){ const wasToday=S.date===_today; _today=t; if(S.user&&(wasToday||BOARD)&&S.view!=='settings'&&S.view!=='accounts') goDate(t); } },30000);
+
+/* ---------------- board timers, keys, quick add ---------------- */
+if(BOARD){
+  setInterval(()=>{ const c=document.getElementById('clock'); if(c) c.textContent=clockStr(); },30000);
+  window.addEventListener('keydown',e=>{ if(e.target.matches('input,textarea')) return;
+    if(e.key==='f'||e.key==='F'){ if(document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+    if(/^[1-7]$/.test(e.key)){ goDate(weekOf(S.date)[Number(e.key)-1]); }
+    if(e.key==='t'||e.key==='T') goDate(today()); });
+}
+function quickAdd(prefill){
+  const list=dailyTodoList(); if(!list) return;
+  const sh=sheet(`<h3>Add a task</h3><input type="text" id="qa" placeholder="What needs doing?" value="${esc(prefill||'')}"><div class="actions"><button class="btn sec" data-close>Cancel</button><button class="btn" id="qa-ok">Add</button></div>`);
+  const inp=sh.querySelector('#qa'); setTimeout(()=>inp.focus(),50);
+  const go=async()=>{ const v=inp.value.trim(); if(!v) return; closeSheet(); await addItem(list.id,v); toast('Added'); };
+  sh.querySelector('#qa-ok').onclick=go; inp.onkeydown=e=>{ if(e.key==='Enter') go(); };
+}
+function handleQuickAddParam(){
+  if(!(PARAMS.has('add')||PARAMS.has('text')||PARAMS.has('title'))) return;
+  const txt=[PARAMS.get('title'),PARAMS.get('text'),PARAMS.get('url')].filter(Boolean).join(' ').trim();
+  history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
+  quickAdd(txt);
+}
+
+/* ---------------- go ---------------- */
+window.addEventListener('resize',()=>{ clearTimeout(window._rz); window._rz=setTimeout(render,150); });
+boot();
+</script>
+</body>
+</html>
