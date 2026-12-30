@@ -31,7 +31,8 @@
 
   SIGN-IN & ACCESS (build 38): follows "09 Standard – Sign-in & Access" (Drive: Turner Personal Platform → Platform).
   tp-auth cookie shared across family apps; Continue with Google / email+password / Create an account / Forgot password;
-  after sign-in call todo_gate() → waiting screen (Start a blank planner / Check again / Sign out) when false;
+  after sign-in call todo_gate() → waiting screen (Check again / Sign out) when false. Build 54: everyone waits until Chris
+  turns the planner on for them in Budget, Menu, People and apps (migration core_004);
   never a blank page, never an auto sign-out (cookie is shared); Sign out = scope 'local', Sign out everywhere = 'global'.
 
   DESIGN RULE (Chris, Dec 4 2026): keep it as compact as possible — compact is the first choice for every
@@ -418,7 +419,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 53;
+const BUILD = 54;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -527,7 +528,7 @@ function renderAuth(msg){
   document.getElementById('go').onclick=go;
   document.getElementById('pw').onkeydown=e=>{ if(e.key==='Enter') go(); };
 }
-/* 09 Standard – Sign-in & Access: gate first, waiting screen for uninvited accounts, never a blank page, never an auto sign-out. */
+/* 09 Standard – Sign-in & Access: gate first, waiting screen until the owner turns the planner on, never a blank page, never an auto sign-out. */
 async function afterLogin(){
   try{
     const {data:{session}}=await sb.auth.getSession();
@@ -549,10 +550,9 @@ function renderWaiting(err){
   const em=S.user?.email||'';
   document.getElementById('app').innerHTML=`<div class="auth"><h1>Daily Planner</h1>
     <div style="color:var(--mute);font-size:13px;margin-bottom:10px">Signed in as ${esc(em)}.</div>
-    ${err?`<div class="err" style="margin-bottom:10px">${esc(err)}</div>`:`<div style="font-size:14px;line-height:1.45;margin-bottom:14px">Your account is ready. Start a blank planner of your own, or wait for someone to share with you and tap Check again.</div>`}
-    ${err?`<button class="btn" id="w-again" style="width:100%">Try again</button>`:`<button class="btn" id="w-start" style="width:100%">Start a blank planner</button><button class="btn sec" id="w-again" style="width:100%;margin-top:8px">Check again</button>`}
+    ${err?`<div class="err" style="margin-bottom:10px">${esc(err)}</div>`:`<div style="font-size:14px;line-height:1.45;margin-bottom:14px">Your account is ready. Chris needs to turn the planner on for you. Tap Check again after that.</div>`}
+    ${err?`<button class="btn" id="w-again" style="width:100%">Try again</button>`:`<button class="btn" id="w-again" style="width:100%">Check again</button>`}
     <button class="btn sec" id="w-out" style="width:100%;margin-top:8px">Sign out</button></div>`;
-  const st=document.getElementById('w-start'); if(st) st.onclick=async()=>{ st.disabled=true; try{ await rpc('todo_start_blank'); location.reload(); }catch(e){ st.disabled=false; toast(e.message||String(e)); } };
   document.getElementById('w-again').onclick=()=>afterLogin();
   document.getElementById('w-out').onclick=async()=>{ await sb.auth.signOut({scope:'local'}); location.reload(); };
 }
