@@ -50,6 +50,8 @@
   asst_item_add and it becomes a normal To Do item tagged Email. Accounts screen = asst_accounts; adding a Gmail mailbox
   goes through Google's or Microsoft's read-only sign-in and asst-connect. asst-sync runs every 15 minutes on the server. Everyone else
   gets no rows and sees no Inbox. Never shown in board mode. Spec: Task AI Assistant - Spec v0.1.
+  Build 49: the Inbox reads the view asst_inbox. pick = offered as a task; why = the reason it is skipped (sender, budget
+  or app). Skipped senders are in asst_skips; the two Skip switches are asst_settings.skip_budget and show_urgent.
 
   Build number: const BUILD below. Bump it on every change — the app compares it against the live file
   every 10 min and offers "Update now" (board mode reloads itself). Settings → Resync forces it.
@@ -388,6 +390,8 @@ select{color:var(--ink)} option{background:var(--card,#fff);color:var(--ink)}
 .grp.donerow.inlist{padding-left:30px}
 .adot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}.adot.bad{background:var(--urgent)}.adot.off{background:none;border:1.5px solid var(--box)}
 .toast.un{display:flex;gap:14px;align-items:center;max-width:92vw}.toast.un button{font-weight:600;text-decoration:underline}
+.why{background:var(--src-bg);border-radius:8px;padding:9px 11px;margin-top:8px;font-size:13px}
+.skipset .t small{display:block;font-size:12px;color:var(--mute);line-height:1.3}.skipset .t{padding:6px 0;overflow:hidden;text-overflow:ellipsis}
 .abtn{width:100%;margin-top:8px;text-align:center}.abtn:disabled{opacity:.5;cursor:default}
 </style>
 </head>
@@ -401,7 +405,7 @@ const SUPABASE_URL = 'https://uqkycimmzuooavqpkzho.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_qhoLJb5qPeJuD41IHe5RPQ_vJ41Vblz';
 const GOOGLE_CLIENT_ID = '741829281009-5fuvbs5qkfeppihmbkmv9eodgr0rfeki.apps.googleusercontent.com';
 const FN = SUPABASE_URL + '/functions/v1/';
-const BUILD = 48;
+const BUILD = 49;
 const PARAMS = new URLSearchParams(location.search);
 const BOARD = PARAMS.has('board');
 if(PARAMS.has('v')) history.replaceState(null,'',location.pathname+(BOARD?'?board':''));
@@ -703,7 +707,7 @@ function startDrag(el,e){
 
 /* ---- Top Priority ---- */
 function topRows(){
-  const limit=addDays(S.date,30);
+  const limit=addDays(S.date,3);
   let rows=S.top.filter(r=>!r.due_date||r.due_date<=limit||r.urgent||r.priority);
   const br=budgetTopRow(); if(br) rows=[br,...rows];
   for(const x of kwEvents('priority')){ const mk=markFor(kwKey(x.ev)); if(mk.hidden||mk.done) continue; rows.push({id:kwKey(x.ev),kind:'kw',ev:x.ev,title:x.title,urgent:false,priority:true,due_date:S.date}); }
@@ -1600,15 +1604,18 @@ async function loadAsst(){
   if(DEMO) return;
   try{
     if(!S.asst&&!(await rpc('core_is_owner'))) return;
-    const cols='id,account_id,sender,subject,received_at,label,task,link', since=new Date(Date.now()-2*864e5).toISOString();
-    const [acc,want,rest,set]=await Promise.all([
+    const cols='id,account_id,sender,sender_address,subject,received_at,label,task,link,urgent,why', since=new Date(Date.now()-2*864e5).toISOString();
+    const [acc,want,rest,set,skips,ready]=await Promise.all([
       sb.from('asst_accounts').select('id,provider,address,name,status,last_checked_at,last_error').order('created_at'),
-      sb.from('asst_items').select(cols).eq('state','new').in('label',['reply','action']).order('received_at',{ascending:false}).limit(200),
-      sb.from('asst_items').select(cols).eq('state','new').in('label',['fyi','junk']).gte('received_at',since).order('received_at',{ascending:false}).limit(200),
-      sb.from('asst_settings').select('start_hour,end_hour').maybeSingle()
+      sb.from('asst_inbox').select(cols).eq('pick',true).order('received_at',{ascending:false}).limit(200),
+      sb.from('asst_inbox').select(cols).eq('pick',false).gte('received_at',since).order('received_at',{ascending:false}).limit(200),
+      sb.from('asst_settings').select('start_hour,end_hour,skip_budget,show_urgent').maybeSingle(),
+      sb.from('asst_skips').select('id,address,name').order('created_at',{ascending:false}),
+      sb.rpc('asst_budget_ready')
     ]);
-    for(const r of [acc,want,rest,set]) if(r.error) throw r.error;
-    S.asst={accounts:acc.data,want:want.data,rest:rest.data,hours:set.data||{start_hour:6,end_hour:22}};
+    for(const r of [acc,want,rest,set,skips,ready]) if(r.error) throw r.error;
+    S.asst={accounts:acc.data,want:want.data,rest:rest.data,hours:{start_hour:set.data?.start_hour??6,end_hour:set.data?.end_hour??22},
+      skipBudget:set.data?.skip_budget??true,showUrgent:set.data?.show_urgent??true,skips:skips.data,budgetReady:ready.data};
     render();
   }catch(e){ console.error('assistant',e); }
 }
@@ -1627,7 +1634,7 @@ async function asstDo(id,call,args,msg){
   catch(e){ fail(e); await loadAsst(); }
 }
 function asstRow(m){
-  const [lab,cls]=ASST_LABEL[m.label];
+  const [lab,cls]=m.why?['Skipped','src']:ASST_LABEL[m.label];
   const r=h(`<div class="row amail"><button class="box" aria-label="Add to To Do: ${esc(m.task)}"></button><button class="t">${esc(m.task)}<span class="roll">${esc(m.sender)}</span></button><span class="tag ${cls}">${lab}</span><a class="go" href="${esc(m.link)}" target="_blank" rel="noopener" aria-label="Open the email from ${esc(m.sender)}">↗</a></div>`);
   r.querySelector('.box').onclick=()=>asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:m.task},'Added to To Do List');
   r.querySelector('.t').onclick=()=>asstSheet(m);
@@ -1651,7 +1658,7 @@ function secInbox(){
   for(const x of a.accounts){
     const want=a.want.filter(m=>m.account_id===x.id), rest=a.rest.filter(m=>m.account_id===x.id); if(!want.length&&!rest.length) continue;
     const put=m=>{ const r=asstRow(m); if(!one) r.classList.add('inlist'); b.appendChild(r); };
-    const rows=()=>{ want.forEach(put); if(rest.length) fold('donerow'+(one?'':' inlist'),x.id+'.rest','FYI and junk',rest.length,()=>rest.forEach(put)); };
+    const rows=()=>{ want.forEach(put); if(rest.length) fold('donerow'+(one?'':' inlist'),x.id+'.rest','FYI, junk and skipped',rest.length,()=>rest.forEach(put)); };
     if(one) rows(); else fold('',x.id,x.name,want.length,rows);
   }
   return sec;
@@ -1661,13 +1668,42 @@ function asstPlaces(){ // the daily list first, then every project list you can 
   for(const p of S.projects) { const ls=projectLists(p.id); for(const l of ls) out.push([l.id,ls.length>1?p.name+' › '+l.name:p.name]); }
   return out;
 }
+/* Skipping: the database works out what's skipped (view asst_inbox), so every change here saves, then reloads the Inbox. */
+function asstWhy(m){ const a=S.asst, on=a.skips.find(k=>k.address===m.sender_address);
+  if(m.why==='sender') return `Skipped because you skip ${m.sender}.`;
+  if(m.why==='budget') return `Skipped because ${m.sender} is already in Budget.`;
+  if(m.why==='app') return 'Skipped because Budget already shows these bills in your planner.';
+  return on&&m.urgent?`You skip ${m.sender}, but this one is urgent, so it still shows.`:''; }
+async function asstChange(q,msg,undo){ // q saves the change; undo (optional) saves the opposite
+  try{ if(DEMO) demoSkip(); else { const {error}=await q; if(error) throw error; await loadAsst(); } render(); if(undo) toastUndo(msg,undo); else toast(msg); }catch(e){ fail(e); } }
+function skipSender(address,name){
+  const hot=S.asst.showUrgent&&S.asst.want.some(m=>m.sender_address===address&&m.urgent);
+  if(DEMO) S.asst.skips.unshift({id:address,address,name});
+  asstChange(DEMO||sb.from('asst_skips').upsert({address,name},{onConflict:'owner_id,address',ignoreDuplicates:true}),name+(hot?' skipped, but urgent ones still show':' skipped from now on'),()=>unskipSender(address,name)); }
+function unskipSender(address,name,undo){
+  if(DEMO) S.asst.skips=S.asst.skips.filter(k=>k.address!==address);
+  asstChange(DEMO||sb.from('asst_skips').delete().eq('address',address),'No longer skipping '+name,undo&&(()=>skipSender(address,name))); }
+function secSkips(){
+  const a=S.asst, sec=h('<section class="skipset"><h2><span class="lbl">Skip</span></h2><div class="body"></div></section>'), b=sec.querySelector('.body');
+  const sw=(key,col,title,note)=>{ const r=h(`<div class="row"><span class="t">${title}<small>${note}</small></span><button class="sw ${a[key]?'on':''}" role="switch" aria-checked="${a[key]}" aria-label="${title}"></button></div>`);
+    r.querySelector('.sw').onclick=()=>{ const v=!a[key]; if(DEMO) a[key]=v; asstChange(DEMO||sb.from('asst_settings').upsert({owner_id:S.user.id,[col]:v,updated_at:new Date().toISOString()}),'Saved'); }; b.appendChild(r); };
+  sw('skipBudget','skip_budget','Bills already in Budget',a.budgetReady?'Matches by name. Never reads amounts.':"For now, only your Budget app's own reminders");
+  sw('showUrgent','show_urgent','Still show urgent ones','Past due, overdraft and fraud notices');
+  b.appendChild(h('<div class="row" style="font-size:12px;font-weight:600;color:var(--mute)">Senders you skipped</div>'));
+  if(!a.skips.length) b.appendChild(h('<div class="empty">None yet. Open a suggestion and tap Skip.</div>'));
+  for(const k of a.skips){ const r=h(`<div class="row"><span class="t">${esc(k.name)}<small>${esc(k.address)}</small></span><button class="act" aria-label="Stop skipping ${esc(k.name)}">Stop skipping</button></div>`);
+    r.querySelector('.act').onclick=()=>unskipSender(k.address,k.name,true); b.appendChild(r); }
+  return sec;
+}
 function asstSheet(m){
-  const acc=S.asst.accounts.find(x=>x.id===m.account_id), places=asstPlaces();
-  const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>
+  const acc=S.asst.accounts.find(x=>x.id===m.account_id), places=asstPlaces(), on=S.asst.skips.some(k=>k.address===m.sender_address), note=asstWhy(m);
+  const sh=sheet(`<h3>Suggested task</h3><div style="color:var(--mute);font-size:13px;overflow-wrap:anywhere">${esc(m.sender)} · ${esc(acc?.name||'')} · ${new Date(m.received_at).toLocaleDateString('en-US',{month:'short',day:'numeric'})}, ${fmtTime(m.received_at)}<br>“${esc(m.subject)}”</div>${note?`<div class="why">${esc(note)}</div>`:''}
     <label for="as-t">Task</label><input type="text" id="as-t" value="${esc(m.task)}">
     <label for="as-l">Add to</label><select id="as-l">${places.map(([id,n])=>`<option value="${id}">${esc(n)}</option>`).join('')}</select>
     <label for="as-d">Due (optional)</label><input type="date" id="as-d">
+    ${on?`<button class="btn sec abtn" id="as-s">Stop skipping ${esc(m.sender)}</button>`:m.sender_address&&(m.label==='reply'||m.label==='action')&&!m.why?`<button class="btn sec abtn" id="as-s">Skip ${esc(m.sender)} from now on</button>`:''}
     <div class="actions"><button class="btn sec" id="as-x">Dismiss</button><a class="btn sec" style="text-decoration:none" href="${esc(m.link)}" target="_blank" rel="noopener">Open email</a><span style="flex:1"></span><button class="btn" id="as-ok">Add</button></div>`);
+  const sk=sh.querySelector('#as-s'); if(sk) sk.onclick=()=>{ closeSheet(); if(on) unskipSender(m.sender_address,m.sender,true); else skipSender(m.sender_address,m.sender); };
   sh.querySelector('#as-x').onclick=()=>{ closeSheet(); asstDo(m.id,'asst_item_dismiss',{p_item:m.id},'Dismissed. The email is untouched.'); };
   sh.querySelector('#as-ok').onclick=()=>{ const l=sh.querySelector('#as-l'), title=sh.querySelector('#as-t').value.trim()||m.task, due=sh.querySelector('#as-d').value||null;
     const place=l.options[l.selectedIndex]?.text||'To Do List', id=l.value; closeSheet(); asstDo(m.id,'asst_item_add',{p_item:m.id,p_title:title,p_list:id||null,p_due:due},'Added to '+place); };
@@ -1686,7 +1722,7 @@ function renderAccounts(main){
     b.appendChild(r);
   }
   b.appendChild(h('<div class="row amail" style="color:var(--mute)"><span class="adot off"></span><span class="t">Auburn<span class="roll">Outlook</span></span><span class="roll">Later</span></div>'));
-  main.appendChild(sec);
+  main.appendChild(sec); main.appendChild(secSkips());
   const H=S.asst.hours, lab=x=>(x%12||12)+(x<12?' AM':' PM'), opts=(from,to,v)=>{ let o=''; for(let i=from;i<=to;i++) o+=`<option value="${i}" ${i===v?'selected':''}>${lab(i)}</option>`; return o; };
   const c=h(`<section class="settings"><h2><span class="lbl">Checks</span><span class="sum">Every 15 minutes</span></h2><div class="row"><div class="t">Hours <span class="roll">Central</span></div><select id="ah-s" aria-label="Start">${opts(4,11,H.start_hour)}</select> to <select id="ah-e" aria-label="End">${opts(12,23,H.end_hour)}</select></div></section>`);
   const save=async()=>{ H.start_hour=Number(c.querySelector('#ah-s').value); H.end_hour=Number(c.querySelector('#ah-e').value); if(DEMO) return;
@@ -1731,7 +1767,7 @@ async function handleMailReturn(q){
 async function checkMailbox(id){
   if(DEMO){ toast('Checked'); return; }
   S.asstBusy=id; if(S.asst&&!S.asst.accounts.some(a=>a.id===id)) await loadAsst(); else render();
-  try{ const r=await fn('asst-sync',{account_id:id}); toast(r.busy?'Already checking':`${r.emails} new email${r.emails===1?'':'s'}, ${r.tasks} to pick from`); }catch(e){ fail(e); }
+  try{ const r=await fn('asst-sync',{account_id:id}); toast(r.busy?'Already checking':`${r.emails} new email${r.emails===1?'':'s'}`); }catch(e){ fail(e); }
   S.asstBusy=null; await loadAsst();
 }
 function mailboxMenu(a){
@@ -1747,10 +1783,14 @@ function mailboxMenu(a){
   sh.querySelector('#mm-ok').onclick=async()=>{ const name=sh.querySelector('#mm-n').value.trim(); closeSheet(); if(!name||name===a.name) return; a.name=name; render(); if(DEMO) return;
     const {error}=await sb.from('asst_accounts').update({name}).eq('id',a.id); if(error) fail(error); };
 }
-function demoAsst(){ const t=S.date+'T21:38:00', L='https://mail.google.com/'; return {hours:{start_hour:6,end_hour:22},
+function demoAsst(){ const t=S.date+'T21:38:00', link='https://mail.google.com/', m=(id,account_id,label,task,sender,subject,x)=>({id,account_id,label,task,sender,sender_address:id+'@example.com',subject,received_at:t,link,...x});
+  return {hours:{start_hour:6,end_hour:22},skipBudget:true,showUrgent:true,budgetReady:true,skips:[{id:'k1',address:'m6@example.com',name:'Photo storage'}],
   accounts:[{id:'a1',provider:'gmail',address:'me@example.com',name:'Personal',status:'ok',last_checked_at:t},{id:'a2',provider:'gmail',address:'office@example.com',name:'Church',status:'signin',last_checked_at:t}],
-  want:[{id:'m1',account_id:'a1',sender:'Dana Pruitt',subject:'Still good for Thursday at 4?',received_at:t,label:'reply',task:'Confirm Thursday showing',link:L},{id:'m2',account_id:'a2',sender:'Oakline Supply',subject:'W-9 needed',received_at:t,label:'action',task:'Send W-9 to vendor',link:L}],
-  rest:[{id:'m3',account_id:'a1',sender:'Parcel service',subject:'Delivered',received_at:t,label:'fyi',task:'Package left at front door',link:L}]}; }
+  want:[m('m1','a1','reply','Confirm Thursday showing','Dana Pruitt','Still good for Thursday at 4?'),m('m2','a2','action','Send W-9 to vendor','Oakline Supply','W-9 needed')],
+  rest:[m('m3','a1','fyi','Package left at front door','Parcel service','Delivered'),m('m5','a1','action','Pay the electric bill by January 9','Power company','Your bill is ready',{bill:true,why:'budget'}),m('m6','a1','action','Update your storage plan','Photo storage','Your storage is almost full',{why:'sender'})]}; }
+function demoSkip(){ const a=S.asst, all=[...a.want,...a.rest]; // the same rules as the view asst_inbox, for the demo page only
+  for(const m of all) m.why=!['reply','action'].includes(m.label)||(m.urgent&&a.showUrgent)?null:a.skips.some(k=>k.address===m.sender_address)?'sender':a.skipBudget&&m.bill?'budget':null;
+  a.want=all.filter(m=>['reply','action'].includes(m.label)&&!m.why); a.rest=all.filter(m=>!a.want.includes(m)); }
 
 /* ---------------- demo data (?demo=1) ---------------- */
 function demoRangeEvents(n){ const out=[...(S.events[S.date]||[])]; for(let i=1;i<=n;i+=3){ const d=addDays(S.date,i); out.push({id:'r'+i,calendar_id:'c1',calendar_name:'Family',color:'#B5651D',title:i%2?'Task - Renew tag for the truck':'Parent night at school',start:d+'T17:00:00',end:d+'T18:00:00'}); } return out; }
